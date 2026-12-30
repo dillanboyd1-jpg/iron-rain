@@ -1423,9 +1423,8 @@ func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vecto
 		return
 	var duel_mids := _get_active_duel_midpoints()
 	if team == BattleRoleConfigScript.Team.ALLY:
-		for i in range(4):
-			_spawn_friendly_reinforcements()
-	else:
+		_spawn_friendly_reinforcements()
+	if true:
 		var gold_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + Vector3(0.0, 0.0, -1.2)), duel_mids, 6.0)
 		if enemy_scene_script != null:
 			var g = enemy_scene_script.new()
