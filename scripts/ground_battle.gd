@@ -1346,19 +1346,23 @@ func _spawn_attacker_drop_ship_wave(team: int) -> void:
 	var obj: Vector3 = _get_active_objective_pos()
 	var z_spawn := get_team_spawn_z(team)
 	var push_dir := -1.0 if z_spawn > obj.z else 1.0
-	var drop_center := _push_outside_duel_zones(_clamp_to_arena_bounds(Vector3(randf_range(-12.0, 12.0), 0.0, obj.z + push_dir * 7.0)), _get_active_duel_midpoints(), 6.0)
-	var ship := Node3D.new()
-	ship.name = "AttackerDropShip_%d" % _wave
-	var hull := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(6.5, 1.6, 9.5)
-	hull.mesh = box
-	ship.add_child(hull)
-	ship.global_position = drop_center + Vector3(0.0, 22.0, 0.0)
-	add_child(ship)
-	var tween := create_tween()
-	tween.tween_property(ship, "global_position:y", drop_center.y + 4.5, 1.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tween.tween_callback(_deploy_drop_ship.bind(ship, team, drop_center, obj))
+	var ship_count := randi_range(1, 3)
+	for s_idx in range(ship_count):
+		var spread_x := (0.0 if ship_count == 1 else lerpf(-16.0, 16.0, float(s_idx) / float(ship_count - 1))) + randf_range(-2.5, 2.5)
+		var drop_z := z_spawn + push_dir * randf_range(2.5, 5.5)
+		var drop_center := _push_outside_duel_zones(_clamp_to_arena_bounds(Vector3(spread_x, 0.0, drop_z)), _get_active_duel_midpoints(), 6.0)
+		var ship := Node3D.new()
+		ship.name = "AttackerDropShip_%d_%d" % [_wave, s_idx + 1]
+		var hull := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(6.5, 1.6, 9.5)
+		hull.mesh = box
+		ship.add_child(hull)
+		ship.global_position = drop_center + Vector3(0.0, 22.0, 0.0)
+		add_child(ship)
+		var tween := create_tween()
+		tween.tween_property(ship, "global_position:y", drop_center.y + 4.5, 1.35 + float(s_idx) * 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.tween_callback(_deploy_drop_ship.bind(ship, team, drop_center, obj))
 
 func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vector3) -> void:
 	if not is_instance_valid(ship):
