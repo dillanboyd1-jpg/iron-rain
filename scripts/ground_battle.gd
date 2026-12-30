@@ -940,20 +940,20 @@ func _update_gray_bounding() -> void:
 				duel_mids,
 				DUEL_RING_RADIUS
 			)
-			g.call("set_bound_order", cover_dest, "bound")
+			g.call("set_bound_order", cover_dest, get_team_order_mode(BattleRoleConfigScript.Team.ALLY))
 
 
 func _on_enemy_died(_e: Node3D) -> void:
 	_kills += 1
 	if _enemies_alive() == 0 and not _game_over:
 		_game_over = true
-		hud.text += "\n\n  [ VICTORY - all hostiles eliminated ]"
+		hud.text += "\n\n  [ VICTORY - " + get_role_outcome_label(true) + " ]"
 
 
 func _on_soldier_died(_s: Node3D) -> void:
 	if _soldiers_alive() == 0:
 		_game_over = true
-		hud.text += "\n\n  [ DEFEAT - legion wiped ]"
+		hud.text += "\n\n  [ DEFEAT - " + get_role_outcome_label(false) + " ]"
 
 
 func _on_soldier_promoted(s: Node3D) -> void:
@@ -1216,3 +1216,20 @@ func get_team_stance(team: int) -> String:
 	if battle_roles == null:
 		return "attacker" if team == BattleRoleConfigScript.Team.ALLY else "defender"
 	return battle_roles.get_stance_name(team)
+
+func _is_within_defend_radius(pos: Vector3) -> bool:
+	if battle_roles == null:
+		return true
+	var obj: Vector3 = battle_roles.get(&"objective_pos")
+	var rad: float = float(battle_roles.get(&"defend_radius"))
+	return pos.distance_to(obj) <= rad
+
+
+func get_team_order_mode(team: int) -> String:
+	return "bound" if get_team_stance(team) == "attacker" else "hold"
+
+func get_role_outcome_label(is_victory: bool) -> String:
+	var stance := get_team_stance(BattleRoleConfigScript.Team.ALLY)
+	if is_victory:
+		return "ASSAULT COMPLETE - objective cleared" if stance == "attacker" else "DEFENSE HELD - hostiles repelled"
+	return "ASSAULT FAILED - legion wiped" if stance == "attacker" else "DEFENSE BREACHED - line collapsed"
