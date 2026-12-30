@@ -1235,8 +1235,11 @@ func get_role_outcome_label(is_victory: bool) -> String:
 		return "ASSAULT COMPLETE - objective cleared" if stance == "attacker" else "DEFENSE HELD - hostiles repelled"
 	return "ASSAULT FAILED - legion wiped" if stance == "attacker" else "DEFENSE BREACHED - line collapsed"
 
-var _attacker_wave_timer := 18.0
-var _defender_wave_timer := 14.0
+var _attacker_wave_timer := 35.0
+var _defender_respawn_cd := 0.0
+var _objective_index := 0
+var _defender_start_count := 0
+var _last_stand_active := false
 
 func _get_attacker_team() -> int:
 	if battle_roles != null and battle_roles.has_method(&"is_attacker"):
@@ -1246,20 +1249,63 @@ func _get_attacker_team() -> int:
 func _get_defender_team() -> int:
 	return BattleRoleConfigScript.Team.ENEMY if _get_attacker_team() == BattleRoleConfigScript.Team.ALLY else BattleRoleConfigScript.Team.ALLY
 
+func _get_objective_chain() -> Array[Vector3]:
+	var base_obj: Vector3 = battle_roles.get(&"objective_pos") if battle_roles != null else Vector3.ZERO
+	var z_def := get_team_spawn_z(_get_defender_team())
+	var dir := 1.0 if z_def > base_obj.z else -1.0
+	return [base_obj, _clamp_to_arena_bounds(base_obj + Vector3(0.0, 0.0, dir * 10.0)), _clamp_to_arena_bounds(base_obj + Vector3(0.0, 0.0, dir * 20.0))]
+
+func _get_active_objective_pos() -> Vector3:
+	var chain := _get_objective_chain()
+	return chain[mini(_objective_index, chain.size() - 1)]
+
+func _team_alive_count(team: int) -> int:
+	return _soldiers_alive() if team == BattleRoleConfigScript.Team.ALLY else _enemies_alive()
+
+func _order_defenders_to(target: Vector3, mode: String) -> void:
+	var def_team := _get_defender_team()
+	var pool := soldiers_root.get_children() if def_team == BattleRoleConfigScript.Team.ALLY else (_enemy_grays_root.get_children() + _enemy_golds_root.get_children())
+	for unit in pool:
+		if unit != null and unit.has_method(&"set_bound_order"):
+			unit.call(&"set_bound_order", target, mode)
+
 func _tick_role_waves(delta: float) -> void:
 	if _game_over:
 		return
+	var chain := _get_objective_chain()
+	var def_team := _get_defender_team()
+	var atk_team := _get_attacker_team()
+	var active_obj := _get_active_objective_pos()
+	if _defender_start_count <= 0:
+		_defender_start_count = maxi(1, _team_alive_count(def_team))
+	var def_alive := _team_alive_count(def_team)
+	var atk_alive := _team_alive_count(atk_team)
+	if not _last_stand_active and atk_alive >= maxi(6, def_alive * 2):
+		if _objective_index + 1 < chain.size():
+			_objective_index += 1
+			active_obj = _get_active_objective_pos()
+			_defender_start_count = maxi(1, _team_alive_count(def_team))
+			_order_defenders_to(active_obj, "bound")
+			return
+		else:
+			_last_stand_active = true
+			_order_defenders_to(active_obj, "hold")
+			return
+	if _last_stand_active:
+		return
+	if _defender_respawn_cd > 0.0:
+		_defender_respawn_cd -= delta
+	var threshold := float(_defender_start_count) * 0.4
+	if float(def_alive) < threshold and _defender_respawn_cd <= 0.0:
+		_defender_respawn_cd = 12.0
+		_spawn_defender_edge_wave(def_team)
 	_attacker_wave_timer -= delta
-	_defender_wave_timer -= delta
-	if _defender_wave_timer <= 0.0:
-		_defender_wave_timer = 16.0
-		_spawn_defender_edge_wave(_get_defender_team())
 	if _attacker_wave_timer <= 0.0:
-		_attacker_wave_timer = 20.0
-		_spawn_attacker_drop_ship_wave(_get_attacker_team())
+		_attacker_wave_timer = randf_range(30.0, 60.0)
+		_spawn_attacker_drop_ship_wave(atk_team)
 
 func _spawn_defender_edge_wave(team: int) -> void:
-	var obj: Vector3 = battle_roles.get(&"objective_pos") if battle_roles != null else Vector3.ZERO
+	var obj: Vector3 = _get_active_objective_pos()
 	var z_edge := get_team_spawn_z(team)
 	var dir_z := 1.0 if z_edge < obj.z else -1.0
 	var count := 4
@@ -1280,7 +1326,7 @@ func _spawn_defender_edge_wave(team: int) -> void:
 				e.call(&"set_bound_order", obj, "hold")
 
 func _spawn_attacker_drop_ship_wave(team: int) -> void:
-	var obj: Vector3 = battle_roles.get(&"objective_pos") if battle_roles != null else Vector3.ZERO
+	var obj: Vector3 = _get_active_objective_pos()
 	var z_spawn := get_team_spawn_z(team)
 	var push_dir := -1.0 if z_spawn > obj.z else 1.0
 	var drop_center := _push_outside_duel_zones(_clamp_to_arena_bounds(Vector3(randf_range(-12.0, 12.0), 0.0, obj.z + push_dir * 7.0)), _get_active_duel_midpoints(), 6.0)
