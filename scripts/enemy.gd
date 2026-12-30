@@ -452,7 +452,7 @@ func _apply_gravity(delta: float) -> void:
 
 # === IRON_RAIN_GOLD_BOUNDS_HARD_V2 ===
 func _clamp_gold_to_arena() -> void:
-	var max_xz: float = 42.0
+	var max_xz: float = 36.0
 	var pos: Vector3 = global_position
 	var hit_edge: bool = false
 	if absf(pos.x) > max_xz:
