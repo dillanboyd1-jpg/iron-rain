@@ -1423,8 +1423,40 @@ func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vecto
 		return
 	var duel_mids := _get_active_duel_midpoints()
 	if team == BattleRoleConfigScript.Team.ALLY:
-		_spawn_friendly_reinforcements()
-	if true:
+		# Spawn 1 allied Gold + 4 allied Grays at the drop zone
+		var gold_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + Vector3(0.0, 0.0, -1.2)), duel_mids, 6.0)
+		if commander_script != null:
+			var ag: CharacterBody3D = commander_script.new()
+			ag.name = "AlliedDropGold_%d_%d" % [_wave, randi() % 10000]
+			ag.position = gold_pos
+			soldiers_root.add_child(ag)
+			if ag.has_signal(&"died") and not ag.died.is_connected(_on_soldier_died):
+				ag.died.connect(_on_soldier_died)
+			if ag.has_signal(&"promoted") and not ag.promoted.is_connected(_on_soldier_promoted):
+				ag.promoted.connect(_on_soldier_promoted)
+		var gray_template: Node3D = null
+		for s in soldiers_root.get_children():
+			if s.has_method("get_label") and s.get("role") != 1 and s is Node3D:
+				gray_template = s as Node3D
+				break
+		if gray_template != null:
+			for i in range(4):
+				var offset := Vector3((float(i) - 1.5) * 2.6, 0.0, randf_range(0.5, 2.5))
+				var land_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + offset), duel_mids, 6.0)
+				var clone := gray_template.duplicate() as Node3D
+				if clone == null:
+					continue
+				clone.name = "AlliedDropGray_%d_%d_%d" % [_wave, i + 1, randi() % 10000]
+				clone.position = land_pos
+				soldiers_root.add_child(clone)
+				_total_soldiers += 1
+				if clone.has_signal(&"died") and not clone.died.is_connected(_on_soldier_died):
+					clone.died.connect(_on_soldier_died)
+				if clone.has_signal(&"promoted") and not clone.promoted.is_connected(_on_soldier_promoted):
+					clone.promoted.connect(_on_soldier_promoted)
+				if clone.has_method(&"set_bound_order"):
+					clone.call(&"set_bound_order", obj, "bound")
+	else:
 		var gold_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + Vector3(0.0, 0.0, -1.2)), duel_mids, 6.0)
 		if enemy_scene_script != null:
 			var g = enemy_scene_script.new()
