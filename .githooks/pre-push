@@ -1,0 +1,19 @@
+#!/bin/sh
+GODOT_EXE="/c/GameDev/IronRain/Godot_v4.8-stable_win64.exe"
+if [ ! -f "$GODOT_EXE" ]; then
+    echo "pre-push: Godot executable not found at $GODOT_EXE"
+    exit 1
+fi
+
+echo "pre-push: Running headless Godot validation..."
+OUTPUT=$("$GODOT_EXE" --headless --path . --quit 2>&1)
+STATUS=$?
+
+echo "$OUTPUT"
+if [ $STATUS -ne 0 ] || echo "$OUTPUT" | grep -qE "SCRIPT ERROR|Parse Error"; then
+    echo "pre-push: Validation failed. Push aborted."
+    exit 1
+fi
+
+echo "pre-push: Godot validation passed."
+exit 0
