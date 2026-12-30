@@ -98,6 +98,7 @@ func _ready() -> void:
 	_collect_soldiers()
 	_spawn_friendly_reinforcements()
 	_spawn_wave()
+	_build_objective_zones()
 	_init_camera()
 	hud.text = _build_hud()
 
@@ -643,6 +644,10 @@ func _compute_commander_escape_goal(cmdr: Node3D) -> Vector3:
 			var m := mid; m.y = clamped.y
 			if clamped.distance_to(m) < DUEL_RING_RADIUS + 1.5:
 				score -= 50.0
+		for mid in duel_mids:
+			var m := mid; m.y = clamped.y
+			if clamped.distance_to(m) < DUEL_RING_RADIUS + 1.5:
+				score -= 50.0
 		if score > best_score: best_score = score; best_goal = clamped
 	return best_goal
 
@@ -753,6 +758,7 @@ func _process(delta: float) -> void:
 	_update_duel_ring()
 	if _game_over:
 		return
+	_update_objective_zones(delta)
 	_wave_delay -= delta
 	if _wave_delay <= 0.0 and _enemies_alive() == 0:
 		_spawn_wave()
@@ -1243,6 +1249,8 @@ func get_role_outcome_label(is_victory: bool) -> String:
 
 var _attacker_wave_timer := 35.0
 var _defender_respawn_cd := 0.0
+var _objective_zones: Array[Dictionary] = []
+const OBJ_CAPTURE_RADIUS := 6.5
 var _objective_index := 0
 var _defender_start_count := 0
 var _last_stand_active := false
@@ -1370,3 +1378,65 @@ func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vecto
 	var liftoff := create_tween()
 	liftoff.tween_property(ship, "global_position:y", drop_center.y + 36.0, 1.1)
 	liftoff.tween_callback(ship.queue_free)
+
+func _build_objective_zones() -> void:
+	for z in _objective_zones:
+		var root := z.get("root") as Node3D
+		if is_instance_valid(root): root.queue_free()
+	_objective_zones.clear()
+	var chain := _get_objective_chain()
+	var labels := ["OBJ A", "OBJ B", "OBJ C"]
+	for i in range(chain.size()):
+		var pos: Vector3 = chain[i]
+		var root := Node3D.new(); root.name = "ObjectiveZone_%s" % labels[i]; root.position = Vector3(pos.x, 0.0, pos.z); add_child(root)
+		var ring_mat: StandardMaterial3D = _make_mat(Color(0.85, 0.88, 0.95, 0.72), 0.25, 0.35, Color(0.75, 0.82, 0.95), 1.2)
+		var disc_mat: StandardMaterial3D = _make_mat(Color(0.85, 0.88, 0.95, 0.14), 0.2, 0.4, Color(0.6, 0.7, 0.85), 0.5)
+		var flag_mat: StandardMaterial3D = _make_mat(Color(0.85, 0.88, 0.95, 0.95), 0.2, 0.3, Color(0.75, 0.82, 0.95), 1.6)
+		var ring := MeshInstance3D.new(); var torus := TorusMesh.new(); torus.inner_radius = OBJ_CAPTURE_RADIUS - 0.28; torus.outer_radius = OBJ_CAPTURE_RADIUS + 0.28; ring.mesh = torus; ring.material_override = ring_mat; ring.position = Vector3(0.0, 0.08, 0.0); ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; root.add_child(ring)
+		var disc := MeshInstance3D.new(); var cyl := CylinderMesh.new(); cyl.top_radius = OBJ_CAPTURE_RADIUS - 0.2; cyl.bottom_radius = OBJ_CAPTURE_RADIUS - 0.2; cyl.height = 0.05; disc.mesh = cyl; disc.material_override = disc_mat; disc.position = Vector3(0.0, 0.03, 0.0); disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; root.add_child(disc)
+		var pole := MeshInstance3D.new(); var pole_mesh := CylinderMesh.new(); pole_mesh.top_radius = 0.12; pole_mesh.bottom_radius = 0.16; pole_mesh.height = 7.5; pole.mesh = pole_mesh; pole.material_override = _make_mat(Color(0.75, 0.78, 0.82), 0.7, 0.35); pole.position = Vector3(0.0, 3.75, 0.0); root.add_child(pole)
+		var banner := MeshInstance3D.new(); var banner_mesh := BoxMesh.new(); banner_mesh.size = Vector3(2.4, 1.25, 0.16); banner.mesh = banner_mesh; banner.material_override = flag_mat; banner.position = Vector3(1.25, 6.6, 0.0); root.add_child(banner)
+		var tag := Label3D.new(); tag.text = "%s [NEUTRAL]" % labels[i]; tag.position = Vector3(0.0, 8.3, 0.0); tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED; tag.font_size = 48; tag.outline_size = 8; root.add_child(tag)
+		_objective_zones.append({"id": labels[i], "pos": Vector3(pos.x, 0.0, pos.z), "root": root, "ring_mat": ring_mat, "disc_mat": disc_mat, "flag_mat": flag_mat, "banner": banner, "tag": tag, "progress": (-1.0 if i == 0 else 0.0), "owner": ("ENEMY" if i == 0 else "NEUTRAL")})
+	_update_objective_visuals()
+
+func _update_objective_zones(delta: float) -> void:
+	if _objective_zones.is_empty(): return
+	var allies := 0; var enemies := 0
+	for z in _objective_zones:
+		var center: Vector3 = z["pos"]; var ally_n := 0; var enemy_n := 0
+		if soldiers_root != null:
+			for s in soldiers_root.get_children():
+				if s != null and is_instance_valid(s) and s.is_inside_tree() and s.get("alive") == true:
+					var sp: Vector3 = s.global_position; sp.y = 0.0
+					if sp.distance_to(center) <= OBJ_CAPTURE_RADIUS: ally_n += 1
+		for e in _enemy_grays:
+			if e != null and is_instance_valid(e) and e.is_inside_tree() and e.get("alive") == true:
+				var ep: Vector3 = e.global_position; ep.y = 0.0
+				if ep.distance_to(center) <= OBJ_CAPTURE_RADIUS: enemy_n += 1
+		for e in _enemy_golds:
+			if e != null and is_instance_valid(e) and e.is_inside_tree() and e.get("alive") == true:
+				var ep: Vector3 = e.global_position; ep.y = 0.0
+				if ep.distance_to(center) <= OBJ_CAPTURE_RADIUS: enemy_n += 2
+		var prog := clampf(float(z["progress"]) + (delta * 0.14 * float(mini(4, ally_n - enemy_n)) if ally_n > enemy_n else (-delta * 0.14 * float(mini(4, enemy_n - ally_n)) if enemy_n > ally_n else 0.0)), -1.0, 1.0)
+		z["progress"] = prog
+		z["owner"] = ("ALLY" if prog >= 0.65 else ("ENEMY" if prog <= -0.65 else "NEUTRAL"))
+		if z["owner"] == "ALLY": allies += 1
+		elif z["owner"] == "ENEMY": enemies += 1
+	_update_objective_visuals()
+	if _objective_index < _objective_zones.size() and _objective_zones[_objective_index]["owner"] == "ALLY" and _objective_index + 1 < _objective_zones.size(): _objective_index += 1; _order_defenders_to(_get_active_objective_pos(), "bound")
+	if allies == _objective_zones.size() and enemies == 0 and not _game_over: _game_over = true; hud.text += "
+
+  [ OBJECTIVES SECURED - " + get_role_outcome_label(true) + " ]"
+
+func _update_objective_visuals() -> void:
+	for i in range(_objective_zones.size()):
+		var z: Dictionary = _objective_zones[i]; var owner: String = z["owner"]; var prog := float(z["progress"])
+		var col := (Color(0.22, 0.78, 1.0) if owner == "ALLY" else (Color(1.0, 0.24, 0.24) if owner == "ENEMY" else Color(0.92, 0.86, 0.45)))
+		var em := (Color(0.15, 0.68, 1.0) if owner == "ALLY" else (Color(1.0, 0.16, 0.16) if owner == "ENEMY" else Color(0.85, 0.72, 0.25)))
+		var ring_mat := z["ring_mat"] as StandardMaterial3D; var disc_mat := z["disc_mat"] as StandardMaterial3D; var flag_mat := z["flag_mat"] as StandardMaterial3D; var banner := z["banner"] as MeshInstance3D; var tag := z["tag"] as Label3D
+		if ring_mat != null: ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.78); ring_mat.emission = em
+		if disc_mat != null: disc_mat.albedo_color = Color(col.r, col.g, col.b, 0.16); disc_mat.emission = em
+		if flag_mat != null: flag_mat.albedo_color = Color(col.r, col.g, col.b, 0.96); flag_mat.emission = em
+		if banner != null: banner.position.y = lerpf(2.2, 6.8, clampf((prog + 1.0) * 0.5, 0.0, 1.0))
+		if tag != null: tag.text = "%s%s [%s %d%%]" % [z["id"], (" *" if i == _objective_index else ""), owner, int(round(absf(prog) * 100.0))]; tag.modulate = col
