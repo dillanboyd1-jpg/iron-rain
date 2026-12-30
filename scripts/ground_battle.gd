@@ -658,7 +658,8 @@ func _step_allied_commander_autonomous(delta: float) -> void:
 	_cmdr_replan_timer -= delta
 	var _cur_dist := pos.distance_to(_nearest_enemy_pos(pos))
 	var _prev_dist := _cmdr_last_check_pos.distance_to(_nearest_enemy_pos(_cmdr_last_check_pos))
-	if not _cmdr_has_goal or _cmdr_replan_timer <= 0.0 or (_cmdr_has_goal and _cur_dist > _prev_dist + 0.5): _cmdr_goal = _compute_commander_escape_goal(cmdr); _cmdr_has_goal = true; _cmdr_last_check_pos = pos; _cmdr_replan_timer = commander_replan_interval
+	var _obj_goal := _get_next_contested_objective_pos()
+	if not _cmdr_has_goal or _cmdr_replan_timer <= 0.0 or _cmdr_goal.distance_to(_obj_goal) > 9.0: _cmdr_goal = _compute_commander_objective_goal(cmdr, _obj_goal); _cmdr_has_goal = true; _cmdr_last_check_pos = pos; _cmdr_replan_timer = commander_replan_interval
 	var to_goal := _cmdr_goal - pos; to_goal.y = 0.0
 	var vel := to_goal.normalized() * commander_move_speed if to_goal.length() > 0.8 else Vector3.ZERO
 	if cmdr is CharacterBody3D:
@@ -889,6 +890,8 @@ func _update_gray_bounding() -> void:
 		if s.get("in_gold_duel") == true or not s.has_method("set_bound_order"):
 			continue
 		if float(s.get("_manual_order_timer")) > 0.0:
+			continue
+		if false:
 			continue
 		var s_node := s as Node3D
 		if s_node == null:
@@ -1313,7 +1316,7 @@ func _tick_role_waves(delta: float) -> void:
 		_spawn_defender_edge_wave(def_team)
 	_attacker_wave_timer -= delta
 	if _attacker_wave_timer <= 0.0:
-		_attacker_wave_timer = randf_range(30.0, 60.0)
+		_attacker_wave_timer = randf_range(15.0, 30.0)
 		_spawn_attacker_drop_ship_wave(atk_team)
 	if _last_stand_active:
 		return
@@ -1454,3 +1457,16 @@ func _get_next_contested_objective_pos() -> Vector3:
 		if z.get("owner", "NEUTRAL") != "ALLY":
 			return z.get("pos", Vector3(0.0, 0.0, 4.0))
 	return _get_active_objective_pos()
+
+func _compute_commander_objective_goal(cmdr: Node3D, obj_pos: Vector3) -> Vector3:
+	var pos := cmdr.global_position
+	pos.y = 0.0
+	var target := Vector3(obj_pos.x, 0.0, obj_pos.z)
+	var to_obj := target - pos
+	if to_obj.length() > 4.5:
+		target = pos + to_obj.normalized() * minf(to_obj.length(), 10.0)
+	var duel_mids := _get_active_duel_midpoints()
+	target = _push_outside_duel_zones(target, duel_mids, DUEL_RING_RADIUS + 1.5)
+	target.x = clampf(target.x, -CAM_BOUNDS_X + 4.5, CAM_BOUNDS_X - 4.5)
+	target.z = clampf(target.z, -CAM_BOUNDS_Z + 4.5, CAM_BOUNDS_Z - 4.5)
+	return target
