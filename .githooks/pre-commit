@@ -1,0 +1,51 @@
+#!/usr/bin/env sh
+set -eu
+
+FILE="scripts/ground_battle.gd"
+if ! git diff --cached --name-only | grep -qx "$FILE"; then
+    exit 0
+fi
+
+TMP_FILE="$(mktemp)"
+trap 'rm -f "$TMP_FILE"' EXIT
+git show ":$FILE" > "$TMP_FILE"
+
+failed=0
+
+pass_check() {
+    printf '[PASS] %s (%s)\n' "$1" "$FILE"
+}
+
+fail_check() {
+    printf '[FAIL] %s (%s)\n' "$1" "$FILE" >&2
+    failed=1
+}
+
+grays_loops=$(awk '/for i in range\(grays\.size\(\)\):/ { c++ } END { print c + 0 }' "$TMP_FILE")
+if [ "$grays_loops" -eq 1 ]; then pass_check "Single grays loop"; else fail_check "Single grays loop (found $grays_loops)"; fi
+
+team_flips=$(awk 'index($0, "_active_bound_team = \"bravo\" if _active_bound_team == \"alpha\" else \"alpha\"") { c++ } END { print c + 0 }' "$TMP_FILE")
+if [ "$team_flips" -eq 1 ]; then pass_check "Single team flip"; else fail_check "Single team flip (found $team_flips)"; fi
+
+if grep -qF "_enemies_alive() == 0 and not _game_over" "$TMP_FILE" && ! grep -qF "_total_soldiers == 0" "$TMP_FILE"; then
+    pass_check "Fixed victory check"
+else
+    fail_check "Fixed victory check"
+fi
+
+duel_mids=$(awk '/_get_active_duel_midpoints\(\)/ { c++ } END { print c + 0 }' "$TMP_FILE")
+if [ "$duel_mids" -eq 3 ]; then pass_check "Duel mids in cover slots"; else fail_check "Duel mids in cover slots (found $duel_mids)"; fi
+
+duel_pushes=$(awk '/_push_outside_duel_zones\(/ { c++ } END { print c + 0 }' "$TMP_FILE")
+if [ "$duel_pushes" -eq 5 ]; then pass_check "Duel push on slots + fallback"; else fail_check "Duel push on slots + fallback (found $duel_pushes)"; fi
+
+if grep -Eq 'continuefunc|<<<<<<<|=======|>>>>>>>' "$TMP_FILE"; then
+    fail_check "No merge/corruption markers"
+else
+    pass_check "No merge/corruption markers"
+fi
+
+if [ "$failed" -ne 0 ]; then
+    printf 'Commit blocked: staged %s failed pre-commit checks.\n' "$FILE" >&2
+    exit 1
+fi
