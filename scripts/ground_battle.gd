@@ -704,7 +704,7 @@ func _step_enemy_grays_autonomous(delta: float) -> void:
 	if _enemy_grays.is_empty():
 		return
 	var r_sq := gray_separation_radius * gray_separation_radius
-	var advance_target: Vector3 = battle_roles.get(&"objective_pos") if battle_roles != null else Vector3(0.0, 0.0, 4.0)
+	var advance_target: Vector3 = _get_next_contested_objective_pos()
 
 	for i in range(_enemy_grays.size()):
 		var gray := _enemy_grays[i]
@@ -958,7 +958,7 @@ func _update_gray_bounding() -> void:
 
 func _on_enemy_died(_e: Node3D) -> void:
 	_kills += 1
-	if _enemies_alive() == 0 and not _game_over:
+	if _enemies_alive() == 0 and not _game_over and _all_objectives_allied():
 		_game_over = true
 		hud.text += "\n\n  [ VICTORY - " + get_role_outcome_label(true) + " ]"
 
@@ -1440,3 +1440,17 @@ func _update_objective_visuals() -> void:
 		if flag_mat != null: flag_mat.albedo_color = Color(col.r, col.g, col.b, 0.96); flag_mat.emission = em
 		if banner != null: banner.position.y = lerpf(2.2, 6.8, clampf((prog + 1.0) * 0.5, 0.0, 1.0))
 		if tag != null: tag.text = "%s%s [%s %d%%]" % [z["id"], (" *" if i == _objective_index else ""), owner, int(round(absf(prog) * 100.0))]; tag.modulate = col
+
+func _all_objectives_allied() -> bool:
+	if _objective_zones.is_empty():
+		return true
+	for z in _objective_zones:
+		if z.get("owner", "NEUTRAL") != "ALLY":
+			return false
+	return true
+
+func _get_next_contested_objective_pos() -> Vector3:
+	for z in _objective_zones:
+		if z.get("owner", "NEUTRAL") != "ALLY":
+			return z.get("pos", Vector3(0.0, 0.0, 4.0))
+	return _get_active_objective_pos()
