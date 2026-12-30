@@ -1,7 +1,7 @@
 extends Node3D
 ## Battle scene controller for the Iron Rain ground skirmish.
 
-const ENEMY_PER_WAVE := 3
+const ENEMY_PER_WAVE := 10
 const WAVE_DELAY := 5.0
 const SQUAD_SPREAD := 1.6
 const DUEL_RING_RADIUS := 7.0
@@ -12,24 +12,67 @@ const COVER_SLOT_SPACING := 1.45
 const CAM_PAN_SPEED := 18.0
 const CAM_ZOOM_STEP := 2.2
 const CAM_MIN_DIST := 10.0
-const CAM_MAX_DIST := 34.0
-const CAM_BOUNDS_X := 18.0
-const CAM_BOUNDS_Z := 18.0
+const CAM_MAX_DIST := 58.0
+const CAM_BOUNDS_X := 36.0
+const CAM_BOUNDS_Z := 36.0
+
+@export_group("Friendly Roster")
+@export var target_friendly_grays: int = 14
+@export var friendly_spawn_z: float = 9.5
+@export var friendly_row_spacing: float = 2.0
+@export var friendly_col_spacing: float = 2.1
+
+@export_group("Allied Gold AI")
+@export var commander_move_speed: float = 5.4
+@export var commander_crowd_radius: float = 2.8
+@export var commander_cover_clearance: float = 3.1
+@export var commander_replan_interval: float = 1.1
+@export var commander_stuck_threshold: float = 0.65
+
+@export_group("Enemy Escalation")
+@export var base_gray_per_wave: int = ENEMY_PER_WAVE
+@export var base_gold_per_wave: int = 2
+@export var gray_escalation_per_wave: int = 3
+@export var gold_escalation_every_n_waves: int = 2
+@export var max_gray_per_wave: int = 72
+@export var max_gold_per_wave: int = 12
+
+@export_group("Enemy AI & Spacing")
+@export var gray_move_speed: float = 4.2
+@export var gray_aggro_radius: float = 11.0
+@export var gray_separation_radius: float = 1.9
+@export var gray_separation_weight: float = 1.25
+@export var gold_flank_offset: Vector3 = Vector3(4.0, 0.0, -3.5)
 
 @onready var camera: Camera3D = $Camera3D
 @onready var hud: Label = $HUD/TopLeft
 @onready var soldiers_root: Node3D = $Soldiers
 @onready var enemies_root: Node3D = $Enemies
 @onready var enemy_scene_script: GDScript = preload("res://scripts/enemy.gd")
+const BattleRoleConfigScript := preload("res://scripts/battle_role_config.gd")
+@export var initiator_team: int = BattleRoleConfigScript.Team.ALLY
+var battle_roles: Resource = null
 @onready var commander_script: GDScript = preload("res://scripts/gold_commander.gd")
 
 var _kills := 0
 var _total_soldiers := 0
 var _veterans := 0
+var _wave := 0
 var _wave_delay := WAVE_DELAY
 var _game_over := false
 var _arena_root: Node3D
 var _duel_ring: MeshInstance3D
+
+var _enemy_grays_root: Node3D
+var _enemy_golds_root: Node3D
+var _enemy_grays: Array[Node3D] = []
+var _enemy_golds: Array[Node3D] = []
+
+var _cmdr_replan_timer := 0.0
+var _cmdr_goal := Vector3.ZERO
+var _cmdr_has_goal := false
+var _cmdr_last_check_pos := Vector3.ZERO
+var _cmdr_flank_sign := 1.0
 
 const CAM_ORBIT_SPEED := 1.8
 
@@ -44,15 +87,33 @@ var _bound_timer: float = 0.0
 var _active_bound_team: String = "alpha"
 
 func _ready() -> void:
+	battle_roles = BattleRoleConfigScript.new()
+	battle_roles.initiator = initiator_team
 	randomize()
+	_ensure_enemy_tier_roots()
 	_build_arena_dressing()
 	_build_lighting()
 	_build_duel_ring()
 	_setup_nav()
 	_collect_soldiers()
+	_spawn_friendly_reinforcements()
 	_spawn_wave()
 	_init_camera()
 	hud.text = _build_hud()
+
+
+func _ensure_enemy_tier_roots() -> void:
+	_enemy_grays_root = enemies_root.get_node_or_null(^"EnemyGrays") as Node3D
+	if _enemy_grays_root == null:
+		_enemy_grays_root = Node3D.new()
+		_enemy_grays_root.name = "EnemyGrays"
+		enemies_root.add_child(_enemy_grays_root)
+
+	_enemy_golds_root = enemies_root.get_node_or_null(^"EnemyGolds") as Node3D
+	if _enemy_golds_root == null:
+		_enemy_golds_root = Node3D.new()
+		_enemy_golds_root.name = "EnemyGolds"
+		enemies_root.add_child(_enemy_golds_root)
 
 
 func _init_camera() -> void:
@@ -124,16 +185,38 @@ func _build_arena_dressing() -> void:
 
 	var ground_mesh: MeshInstance3D = get_node_or_null("Ground/GroundMesh")
 	if ground_mesh:
-		var gmat := StandardMaterial3D.new()
-		gmat.albedo_color = Color(0.16, 0.17, 0.20)
-		gmat.roughness = 0.92
-		gmat.metallic = 0.08
+		var map_span := CAM_BOUNDS_X * 2.0
+		var scale_xz := map_span / 36.0 if ground_mesh.mesh is PlaneMesh else 1.0
+		if ground_mesh.mesh is BoxMesh:
+			var bm := ground_mesh.mesh as BoxMesh
+			bm.size = Vector3(map_span, bm.size.y, map_span)
+		elif scale_xz != 1.0:
+			ground_mesh.scale = Vector3(scale_xz, 1.0, scale_xz)
+		var ground_body := get_node_or_null("Ground") as CollisionObject3D
+		if ground_body:
+			for child in ground_body.get_children():
+				if child is CollisionShape3D:
+					var col_shape := (child as CollisionShape3D).shape
+					if col_shape is BoxShape3D:
+						var bs := col_shape as BoxShape3D
+						bs.size = Vector3(map_span, bs.size.y, map_span)
+		var gmat := _make_mat(
+			Color(0.24, 0.26, 0.30),
+			0.92,
+			0.08,
+			Color.BLACK,
+			0.0,
+			"res://assets/textures/ground_albedo.png",
+			"res://assets/textures/ground_normal.png",
+			Vector3(0.15, 0.15, 0.15)
+		)
 		ground_mesh.material_override = gmat
 
 	var strip_mat := _make_mat(Color(0.28, 0.30, 0.35), 0.7, 0.15)
-	for z_pos: float in [-12.0, -4.0, 4.0, 12.0]:
-		_spawn_box(Vector3(0.0, 0.03, z_pos), Vector3(36.0, 0.04, 0.25), strip_mat, false, "")
-	_spawn_box(Vector3(0.0, 0.03, 0.0), Vector3(0.25, 0.04, 36.0), strip_mat, false, "")
+	for z_pos: float in [-24.0, -12.0, 0.0, 12.0, 24.0]:
+		_spawn_box(Vector3(0.0, 0.03, z_pos), Vector3(72.0, 0.04, 0.25), strip_mat, false, "")
+	for x_pos: float in [-14.0, 0.0, 14.0]:
+		_spawn_box(Vector3(x_pos, 0.03, 0.0), Vector3(0.25, 0.04, 72.0), strip_mat, false, "")
 
 	var crater_mat := _make_mat(Color(0.10, 0.09, 0.09), 0.95, 0.0)
 	var ember_mat := _make_mat(Color(0.9, 0.28, 0.1), 0.4, 0.2, Color(1.0, 0.25, 0.05), 1.1)
@@ -146,28 +229,37 @@ func _build_arena_dressing() -> void:
 		_spawn_ring(pos, 1.8, 2.3, crater_mat)
 		_spawn_ring(pos + Vector3(0, 0.01, 0), 1.95, 2.08, ember_mat)
 
-	var cover_mat := _make_mat(Color(0.30, 0.33, 0.38), 0.78, 0.2)
+	var cover_mat := _make_mat(Color(0.30, 0.33, 0.38), 0.78, 0.2, Color.BLACK, 0.0, "res://assets/textures/cover_albedo.png", "res://assets/textures/cover_normal.png")
 	var cap_mat := _make_mat(Color(0.55, 0.46, 0.20), 0.55, 0.35)
 	var cover_coords: Array[Vector3] = [
-		Vector3(-6.5, 0.0, -5.5),
+		Vector3(-21.0, 0.0, -15.0),
+		Vector3(-7.0, 0.0, -15.5),
+		Vector3(7.0, 0.0, -15.5),
+		Vector3(21.0, 0.0, -15.0),
+		Vector3(-14.0, 0.0, -5.5),
 		Vector3(0.0, 0.0, -6.0),
-		Vector3(6.5, 0.0, -5.5),
-		Vector3(-8.0, 0.0, 2.5),
-		Vector3(0.0, 0.0, 3.0),
-		Vector3(8.0, 0.0, 2.5),
+		Vector3(14.0, 0.0, -5.5),
+		Vector3(-22.0, 0.0, 4.0),
+		Vector3(-8.0, 0.0, 3.0),
+		Vector3(8.0, 0.0, 3.0),
+		Vector3(22.0, 0.0, 4.0),
+		Vector3(-12.0, 0.0, 14.5),
+		Vector3(0.0, 0.0, 15.0),
+		Vector3(12.0, 0.0, 14.5),
 	]
 	for p: Vector3 in cover_coords:
 		_spawn_box(p + Vector3(0.0, 0.85, 0.0), Vector3(3.4, 1.7, 1.1), cover_mat, true, "cover")
 		_spawn_box(p + Vector3(0.0, 1.76, 0.0), Vector3(3.5, 0.12, 0.45), cap_mat, false, "")
 		_spawn_box(p + Vector3(2.05, 0.45, 0.0), Vector3(0.75, 0.9, 1.0), cover_mat, false, "")
 
+	_build_structures()
 	var pillar_mat := _make_mat(Color(0.22, 0.24, 0.29), 0.85, 0.25)
-	for i in range(-18, 22, 6):
-		_spawn_box(Vector3(float(i), 1.8, -19.5), Vector3(1.6, 3.6, 1.6), pillar_mat, false, "")
-		_spawn_box(Vector3(float(i), 1.4, 19.5), Vector3(1.6, 2.8, 1.6), pillar_mat, false, "")
-	for z in range(-12, 16, 6):
-		_spawn_box(Vector3(-20.5, 1.6, float(z)), Vector3(1.6, 3.2, 1.6), pillar_mat, false, "")
-		_spawn_box(Vector3(20.5, 1.6, float(z)), Vector3(1.6, 3.2, 1.6), pillar_mat, false, "")
+	for i in range(-36, 40, 8):
+		_spawn_box(Vector3(float(i), 1.8, -36.5), Vector3(1.8, 3.8, 1.8), pillar_mat, false, "")
+		_spawn_box(Vector3(float(i), 1.4, 36.5), Vector3(1.8, 3.0, 1.8), pillar_mat, false, "")
+	for z in range(-28, 32, 8):
+		_spawn_box(Vector3(-37.0, 1.6, float(z)), Vector3(1.8, 3.4, 1.8), pillar_mat, false, "")
+		_spawn_box(Vector3(37.0, 1.6, float(z)), Vector3(1.8, 3.4, 1.8), pillar_mat, false, "")
 
 
 func _build_lighting() -> void:
@@ -266,17 +358,176 @@ func _spawn_ring(pos: Vector3, inner_r: float, outer_r: float, mat: Material) ->
 	_arena_root.add_child(inst)
 
 
+func _spawn_building(
+	origin: Vector3,
+	size: Vector3,
+	wall_mat: Material,
+	roof_mat: Material,
+	yaw_deg: float = 0.0
+) -> void:
+	var root := Node3D.new()
+	root.name = "Structure_%d_%d" % [int(round(origin.x)), int(round(origin.z))]
+	root.position = origin
+	root.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	add_child(root)
+
+	var wall_h := maxf(2.4, size.y - 0.6)
+	var wall_t := 0.9
+	var half_x := size.x * 0.5
+	var half_z := size.z * 0.5
+
+	# Four perimeter walls with a recessed doorway gap on the front (-Z) face
+	var front_seg_w := maxf(1.5, (size.x - 3.2) * 0.5)
+	for side in [-1.0, 1.0]:
+		var fw := StaticBody3D.new()
+		fw.add_to_group("cover")
+		var f_mesh := MeshInstance3D.new()
+		var f_box := BoxMesh.new()
+		f_box.size = Vector3(front_seg_w, wall_h, wall_t)
+		f_mesh.mesh = f_box
+		f_mesh.material_override = wall_mat
+		fw.add_child(f_mesh)
+		var f_col := CollisionShape3D.new()
+		var f_shape := BoxShape3D.new()
+		f_shape.size = f_box.size
+		f_col.shape = f_shape
+		fw.add_child(f_col)
+		fw.position = Vector3(side * (front_seg_w * 0.5 + 1.6), wall_h * 0.5, -half_z + wall_t * 0.5)
+		root.add_child(fw)
+
+	# Rear wall
+	var rw := StaticBody3D.new()
+	rw.add_to_group("cover")
+	var r_mesh := MeshInstance3D.new()
+	var r_box := BoxMesh.new()
+	r_box.size = Vector3(size.x, wall_h, wall_t)
+	r_mesh.mesh = r_box
+	r_mesh.material_override = wall_mat
+	rw.add_child(r_mesh)
+	var r_col := CollisionShape3D.new()
+	var r_shape := BoxShape3D.new()
+	r_shape.size = r_box.size
+	r_col.shape = r_shape
+	rw.add_child(r_col)
+	rw.position = Vector3(0.0, wall_h * 0.5, half_z - wall_t * 0.5)
+	root.add_child(rw)
+
+	# Side walls
+	for side in [-1.0, 1.0]:
+		var sw := StaticBody3D.new()
+		sw.add_to_group("cover")
+		var s_mesh := MeshInstance3D.new()
+		var s_box := BoxMesh.new()
+		s_box.size = Vector3(wall_t, wall_h, maxf(1.5, size.z - wall_t * 2.0))
+		s_mesh.mesh = s_box
+		s_mesh.material_override = wall_mat
+		sw.add_child(s_mesh)
+		var s_col = CollisionShape3D.new()
+		var s_shape := BoxShape3D.new()
+		s_shape.size = s_box.size
+		s_col.shape = s_shape
+		sw.add_child(s_col)
+		sw.position = Vector3(side * (half_x - wall_t * 0.5), wall_h * 0.5, 0.0)
+		root.add_child(sw)
+
+	# Overhanging roof slab + parapet lip
+	var roof := MeshInstance3D.new()
+	var r_slab := BoxMesh.new()
+	r_slab.size = Vector3(size.x + 0.8, 0.55, size.z + 0.8)
+	roof.mesh = r_slab
+	roof.material_override = roof_mat
+	roof.position = Vector3(0.0, wall_h + 0.28, 0.0)
+	root.add_child(roof)
+
+	# Rooftop antenna mast
+	var mast_mat := _make_mat(Color(0.45, 0.48, 0.54), 0.45, 0.85)
+	var mast := MeshInstance3D.new()
+	var mast_mesh := CylinderMesh.new()
+	mast_mesh.top_radius = 0.05
+	mast_mesh.bottom_radius = 0.12
+	mast_mesh.height = 3.2
+	mast.mesh = mast_mesh
+	mast.material_override = mast_mat
+	mast.position = Vector3(half_x * 0.45, wall_h + 0.55 + 1.6, -half_z * 0.35)
+	root.add_child(mast)
+
+	# Emissive aviation/command beacon (avoids extra dynamic light cost)
+	var beacon_mat := _make_mat(
+		Color(1.0, 0.38, 0.12),
+		0.25,
+		0.1,
+		Color(1.0, 0.35, 0.08),
+		2.4
+	)
+	var beacon := MeshInstance3D.new()
+	var beacon_mesh := SphereMesh.new()
+	beacon_mesh.radius = 0.28
+	beacon_mesh.height = 0.56
+	beacon.mesh = beacon_mesh
+	beacon.material_override = beacon_mat
+	beacon.position = Vector3(half_x * 0.45, wall_h + 0.55 + 3.35, -half_z * 0.35)
+	root.add_child(beacon)
+
+func _build_structures() -> void:
+	var wall_mat := _make_mat(
+		Color(0.28, 0.30, 0.34),
+		0.84,
+		0.18,
+		Color.BLACK,
+		0.0,
+		"res://assets/textures/cover_albedo.png",
+		"res://assets/textures/cover_normal.png",
+		Vector3(0.22, 0.22, 0.22)
+	)
+	var roof_mat := _make_mat(
+		Color(0.19, 0.21, 0.25),
+		0.90,
+		0.25,
+		Color.BLACK,
+		0.0,
+		"res://assets/textures/ground_albedo.png",
+		"res://assets/textures/ground_normal.png",
+		Vector3(0.18, 0.18, 0.18)
+	)
+
+	# Corner & flank command bunkers outside the core 36x36 combat lanes
+	_spawn_building(Vector3(-45.0, 0.0, -43.0), Vector3(11.0, 7.5, 9.0), wall_mat, roof_mat, 18.0)
+	_spawn_building(Vector3(45.0, 0.0, -43.0), Vector3(12.0, 8.5, 9.5), wall_mat, roof_mat, -22.0)
+	_spawn_building(Vector3(-46.0, 0.0, 42.0), Vector3(10.5, 6.2, 8.5), wall_mat, roof_mat, -12.0)
+	_spawn_building(Vector3(46.0, 0.0, 42.0), Vector3(13.0, 7.0, 10.0), wall_mat, roof_mat, 14.0)
+	_spawn_building(Vector3(0.0, 0.0, -49.0), Vector3(16.0, 9.5, 8.0), wall_mat, roof_mat, 0.0)
+	_spawn_building(Vector3(-51.0, 0.0, 0.0), Vector3(8.5, 6.8, 14.0), wall_mat, roof_mat, 0.0)
+	_spawn_building(Vector3(51.0, 0.0, 0.0), Vector3(8.5, 6.8, 14.0), wall_mat, roof_mat, 0.0)
+
 func _make_mat(
 	col: Color,
 	roughness: float,
 	metallic: float,
 	emission: Color = Color.BLACK,
-	emission_energy: float = 0.0
+	emission_energy: float = 0.0,
+	albedo_path: String = "",
+	normal_path: String = "",
+	uv_scale: Vector3 = Vector3(0.35, 0.35, 0.35)
 ) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = col
 	mat.roughness = roughness
 	mat.metallic = metallic
+	if albedo_path != "" and ResourceLoader.exists(albedo_path):
+		var tex := load(albedo_path) as Texture2D
+		if tex != null:
+			mat.albedo_texture = tex
+			mat.uv1_triplanar = true
+			mat.uv1_world_triplanar = true
+			mat.uv1_scale = uv_scale
+	if normal_path != "" and ResourceLoader.exists(normal_path):
+		var ntex := load(normal_path) as Texture2D
+		if ntex != null:
+			mat.normal_enabled = true
+			mat.normal_texture = ntex
+			mat.uv1_triplanar = true
+			mat.uv1_world_triplanar = true
+			mat.uv1_scale = uv_scale
 	if emission_energy > 0.0:
 		mat.emission_enabled = true
 		mat.emission = emission
@@ -284,8 +535,6 @@ func _make_mat(
 	if col.a < 1.0:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	return mat
-
-
 func _setup_nav() -> void:
 	var ground_mesh: MeshInstance3D = get_node_or_null("Ground/GroundMesh")
 	if not ground_mesh or not ground_mesh.mesh:
@@ -298,7 +547,7 @@ func _setup_nav() -> void:
 	nm.agent_radius = 0.65
 	nm.agent_height = 1.8
 	nm.agent_max_climb = 0.4
-	nm.cell_size = 0.25
+	nm.cell_size = 0.5
 
 	if ground_mesh.mesh.get_surface_count() > 0:
 		nm.create_from_mesh(ground_mesh.mesh)
@@ -335,6 +584,162 @@ func _collect_soldiers() -> void:
 			s.promoted.connect(_on_soldier_promoted)
 
 
+func _spawn_friendly_reinforcements() -> void:
+	var gray_template: Node3D = null
+	var current_grays := 0
+	for s in soldiers_root.get_children():
+		if s.has_method("get_label") and s.get("role") != 1:
+			current_grays += 1
+			if gray_template == null and s is Node3D:
+				gray_template = s as Node3D
+
+	if gray_template == null:
+		return
+
+	var needed := maxi(0, target_friendly_grays - current_grays)
+	var cols := 6
+	for i in range(needed):
+		var clone := gray_template.duplicate() as Node3D
+		if clone == null:
+			continue
+		clone.name = "FriendlyReinforcement_%d" % (i + 1)
+		var row := int(i / cols)
+		var col := i % cols
+		var x_offset := (float(col) - float(cols - 1) * 0.5) * friendly_col_spacing
+		var z_pos := friendly_spawn_z + float(row) * friendly_row_spacing
+		clone.position = _clamp_to_arena_bounds(Vector3(x_offset, 0.0, z_pos))
+		soldiers_root.add_child(clone)
+		_total_soldiers += 1
+		if clone.has_signal("died"):
+			clone.died.connect(_on_soldier_died)
+		if clone.has_signal("promoted"):
+			clone.promoted.connect(_on_soldier_promoted)
+
+
+func _get_allied_commander() -> Node3D:
+	for s in soldiers_root.get_children():
+		var s_node := s as Node3D
+		if s_node != null and s_node.is_inside_tree() and s.get("alive") == true and s.get("role") == 1:
+			return s_node
+	return null
+
+
+func _compute_commander_escape_goal(cmdr: Node3D) -> Vector3:
+	var pos := cmdr.global_position; pos.y = 0.0
+	var threat := _nearest_enemy_pos(pos); var to_enemy := threat - pos; to_enemy.y = 0.0
+	if to_enemy.length_squared() < 0.001: to_enemy = Vector3(0.0, 0.0, -1.0)
+	var fwd := to_enemy.normalized(); var right := Vector3.UP.cross(fwd).normalized(); _cmdr_flank_sign *= -1.0
+	var engage_dist := 6.0
+	var candidates: Array[Vector3] = [threat - fwd * engage_dist + right * (_cmdr_flank_sign * 4.5), threat - fwd * engage_dist + right * (-_cmdr_flank_sign * 4.5), threat + right * (_cmdr_flank_sign * 6.0), threat - fwd * 4.0]
+	var duel_mids := _get_active_duel_midpoints()
+	var best_goal := _clamp_to_arena_bounds(candidates[0])
+	var best_score := -INF
+	for c in candidates:
+		var clamped := c
+		clamped.x = clampf(clamped.x, -CAM_BOUNDS_X + 3.0, CAM_BOUNDS_X - 3.0); clamped.z = clampf(clamped.z, -CAM_BOUNDS_Z + 3.0, CAM_BOUNDS_Z - 3.0)
+		var d_err := absf(clamped.distance_to(threat) - engage_dist)
+		var score := -d_err * 0.8
+		if score > best_score: best_score = score; best_goal = clamped
+	return best_goal
+
+func _step_allied_commander_autonomous(delta: float) -> void:
+	var cmdr := _get_allied_commander()
+	if cmdr == null or cmdr.get("in_gold_duel") == true: return
+	var pos := cmdr.global_position; pos.y = 0.0
+	_cmdr_replan_timer -= delta
+	var _cur_dist := pos.distance_to(_nearest_enemy_pos(pos))
+	var _prev_dist := _cmdr_last_check_pos.distance_to(_nearest_enemy_pos(_cmdr_last_check_pos))
+	if not _cmdr_has_goal or _cmdr_replan_timer <= 0.0 or (_cmdr_has_goal and _cur_dist > _prev_dist + 0.5): _cmdr_goal = _compute_commander_escape_goal(cmdr); _cmdr_has_goal = true; _cmdr_replan_timer = commander_replan_interval
+	var to_goal := _cmdr_goal - pos; to_goal.y = 0.0
+	var vel := to_goal.normalized() * commander_move_speed if to_goal.length() > 0.8 else Vector3.ZERO
+	if cmdr is CharacterBody3D:
+		var body := cmdr as CharacterBody3D; body.velocity = Vector3(vel.x, body.velocity.y, vel.z); body.move_and_slide()
+		var ap := body.global_position; ap.x = clampf(ap.x, -CAM_BOUNDS_X + 2.5, CAM_BOUNDS_X - 2.5); ap.z = clampf(ap.z, -CAM_BOUNDS_Z + 2.5, CAM_BOUNDS_Z - 2.5); body.global_position = ap
+	else: cmdr.global_position = _clamp_to_arena_bounds(pos + vel * delta)
+
+func _physics_process(delta: float) -> void:
+	_prune_enemy_lists()
+	_step_allied_commander_autonomous(delta)
+	_step_enemy_grays_autonomous(delta)
+
+
+func _prune_enemy_lists() -> void:
+	var next_grays: Array[Node3D] = []
+	for e in _enemy_grays:
+		if is_instance_valid(e) and e.is_inside_tree() and e.get("alive") == true:
+			next_grays.append(e)
+	_enemy_grays = next_grays
+
+	var next_golds: Array[Node3D] = []
+	for e in _enemy_golds:
+		if is_instance_valid(e) and e.is_inside_tree() and e.get("alive") == true:
+			next_golds.append(e)
+	_enemy_golds = next_golds
+
+
+func _find_friendly_anchor(from_pos: Vector3) -> Node3D:
+	var best: Node3D = null
+	var best_d := INF
+	for s in soldiers_root.get_children():
+		var s_node := s as Node3D
+		if s_node == null or not s_node.is_inside_tree() or s.get("alive") != true:
+			continue
+		var d := from_pos.distance_to(s_node.global_position)
+		if d < best_d:
+			best_d = d
+			best = s_node
+	return best
+
+
+func _step_enemy_grays_autonomous(delta: float) -> void:
+	if _enemy_grays.is_empty():
+		return
+	var r_sq := gray_separation_radius * gray_separation_radius
+	var advance_target := Vector3(0.0, 0.0, 4.0)
+
+	for i in range(_enemy_grays.size()):
+		var gray := _enemy_grays[i]
+		var pos := gray.global_position
+		var anchor := _find_friendly_anchor(pos)
+		var desired := Vector3.ZERO
+
+		if anchor != null:
+			var to_anchor := anchor.global_position - pos
+			to_anchor.y = 0.0
+			if to_anchor.length() <= gray_aggro_radius and to_anchor.length() > 0.15:
+				desired = to_anchor.normalized() * gray_move_speed
+
+		if desired == Vector3.ZERO:
+			var to_front := advance_target - pos
+			to_front.y = 0.0
+			if to_front.length() > 0.5:
+				desired = to_front.normalized() * (gray_move_speed * 0.72)
+
+		var sep := Vector3.ZERO
+		var neighbor_hits := 0
+		for j in range(_enemy_grays.size()):
+			if i == j:
+				continue
+			var other := _enemy_grays[j]
+			var diff := pos - other.global_position
+			diff.y = 0.0
+			var d_sq := diff.length_squared()
+			if d_sq > 0.0001 and d_sq < r_sq:
+				var dist := sqrt(d_sq)
+				sep += (diff / dist) * ((gray_separation_radius - dist) / gray_separation_radius)
+				neighbor_hits += 1
+				if neighbor_hits >= 8:
+					break
+
+		var vel := desired + sep.limit_length(1.5) * gray_move_speed * gray_separation_weight
+		if gray is CharacterBody3D:
+			var body := gray as CharacterBody3D
+			body.velocity = Vector3(vel.x, body.velocity.y, vel.z)
+			body.move_and_slide()
+		else:
+			gray.global_position = _clamp_to_arena_bounds(pos + vel * delta)
+
+
 func _process(delta: float) -> void:
 	_bound_timer -= delta
 	if _bound_timer <= 0.0:
@@ -357,26 +762,64 @@ func _clamp_camera_target() -> void:
 
 
 func _enemies_alive() -> int:
-	var n := 0
+	_prune_enemy_lists()
+	var n := _enemy_grays.size() + _enemy_golds.size()
 	for e in enemies_root.get_children():
+		if e == _enemy_grays_root or e == _enemy_golds_root:
+			continue
 		if e.get("alive") == true:
 			n += 1
 	return n
 
 
 func _spawn_wave() -> void:
+	_wave += 1
 	_ensure_commander_alive()
-	var xs := [-5.0, 0.0, 5.0]
-	for i in ENEMY_PER_WAVE:
+	_ensure_enemy_tier_roots()
+
+	var gray_total := mini(
+		max_gray_per_wave,
+		maxi(1, base_gray_per_wave + (_wave - 1) * gray_escalation_per_wave)
+	)
+	var lane_centers := [-14.0, 0.0, 14.0]
+	var cols_per_lane := 4
+	for i in range(gray_total):
 		var e = enemy_scene_script.new()
-		e.position = Vector3(xs[i % xs.size()], 0.0, -9.0 - randf_range(-1.0, 1.0))
-		enemies_root.add_child(e)
+		e.name = "EnemyGray_W%d_%d" % [_wave, i + 1]
+		e.is_gold = false
+		var lane_idx := i % lane_centers.size()
+		var slot_in_lane := int(i / lane_centers.size())
+		var row := int(slot_in_lane / cols_per_lane)
+		var col := slot_in_lane % cols_per_lane
+		var lane_offset_x := (float(col) - float(cols_per_lane - 1) * 0.5) * 2.4
+		var spread_x := float(lane_centers[lane_idx]) + lane_offset_x
+		var z_pos := -16.0 - float(row) * 2.4 - randf_range(-0.8, 0.8)
+		e.position = _clamp_to_arena_bounds(Vector3(spread_x, 0.0, z_pos))
+		e.remove_from_group(&"enemy_golds")
+		e.add_to_group(&"enemy_grays")
+		_enemy_grays_root.add_child(e)
+		_enemy_grays.append(e)
 		e.died.connect(_on_enemy_died)
-	var gold = enemy_scene_script.new()
-	gold.is_gold = true
-	gold.position = Vector3(randf_range(-3.0, 3.0), 0.0, -12.0 - randf_range(-1.0, 1.0))
-	enemies_root.add_child(gold)
-	gold.died.connect(_on_enemy_died)
+
+	var bonus_golds := 0
+	if gold_escalation_every_n_waves > 0:
+		bonus_golds = int((_wave - 1) / gold_escalation_every_n_waves)
+	var gold_total := mini(max_gold_per_wave, maxi(1, base_gold_per_wave + bonus_golds))
+
+	for g_idx in range(gold_total):
+		var gold = enemy_scene_script.new()
+		gold.name = "EnemyGold_W%d_%d" % [_wave, g_idx + 1]
+		gold.is_gold = true
+		var side := -1.0 if (g_idx % 2 == 0) else 1.0
+		var ring_step := float(int(g_idx / 2) + 1)
+		var flank_pos := Vector3(side * gold_flank_offset.x * ring_step, 0.0, -12.5 + gold_flank_offset.z * 0.35 * (ring_step - 1.0))
+		gold.position = _clamp_to_arena_bounds(flank_pos)
+		gold.remove_from_group(&"enemy_grays")
+		gold.add_to_group(&"enemy_golds")
+		_enemy_golds_root.add_child(gold)
+		_enemy_golds.append(gold)
+		gold.died.connect(_on_enemy_died)
+
 
 func _ensure_commander_alive() -> void:
 	for s in soldiers_root.get_children():
@@ -388,6 +831,7 @@ func _ensure_commander_alive() -> void:
 	soldiers_root.add_child(cmdr)
 	cmdr.died.connect(_on_soldier_died)
 	cmdr.promoted.connect(_on_soldier_promoted)
+
 
 func _get_active_duel_midpoints() -> Array[Vector3]:
 	var mids: Array[Vector3] = []
@@ -448,9 +892,10 @@ func _update_gray_bounding() -> void:
 		return
 
 	var enemies: Array[Node3D] = []
-	for e in enemies_root.get_children():
-		if e and e.is_inside_tree() and e.get("alive") == true:
-			enemies.append(e as Node3D)
+	for e in _enemy_grays:
+		enemies.append(e)
+	for e in _enemy_golds:
+		enemies.append(e)
 	if enemies.is_empty():
 		return
 
@@ -546,8 +991,11 @@ func _soldiers_alive() -> int:
 
 
 func _build_hud() -> String:
-	return ("Iron Rain - Ground Skirmish\n"
-		+ "  Kills: %d    Veterans: %d    Soldiers: %d/%d    Hostiles: %d\n" % [_kills, _veterans, _soldiers_alive(), _total_soldiers, _enemies_alive()]
+	return ("Iron Rain - Ground Skirmish (Wave %d)\n" % _wave
+		+ "  Kills: %d    Veterans: %d    Soldiers: %d/%d    Hostiles: %d (Grays: %d / Golds: %d)\n" % [
+			_kills, _veterans, _soldiers_alive(), _total_soldiers,
+			_enemies_alive(), _enemy_grays.size(), _enemy_golds.size()
+		]
 		+ "  [Right-click] move squad / take cover    [Space] RALLY fire    [WASD/Arrows/MMB] pan    [Wheel] zoom")
 
 
@@ -618,15 +1066,18 @@ func _rally() -> void:
 		centroid = centroid / float(count + 1)
 	var target: Node3D = null
 	var best_d := INF
-	for e in enemies_root.get_children():
+	for e in _enemy_grays:
 		if e.has_method("hurt") and e.get("alive") == true:
-			var enemy_node := e as Node3D
-			if enemy_node == null:
-				continue
-			var d := centroid.distance_to(enemy_node.global_position)
+			var d := centroid.distance_to(e.global_position)
 			if d < best_d:
 				best_d = d
-				target = enemy_node
+				target = e
+	for e in _enemy_golds:
+		if e.has_method("hurt") and e.get("alive") == true:
+			var d := centroid.distance_to(e.global_position)
+			if d < best_d:
+				best_d = d
+				target = e
 	if not target:
 		return
 	for s in _living_soldiers():
@@ -644,6 +1095,8 @@ func _rally() -> void:
 func _living_soldiers() -> Array:
 	var out: Array = []
 	for s in soldiers_root.get_children():
+		if s.get("role") == 1:
+			continue
 		if s.has_method("set_move_target") and s.get("alive") == true:
 			out.append(s)
 	return out
@@ -712,18 +1165,19 @@ func _find_safe_cover_slots(origin: Vector3, count: int) -> Array[Vector3]:
 
 func _nearest_enemy_pos(origin: Vector3) -> Vector3:
 	var best_pos := origin + Vector3(0.0, 0.0, -10.0)
-	var best_dist := INF
-	for e in enemies_root.get_children():
-		var enemy_node := e as Node3D
-		if enemy_node == null:
-			continue
-		if e.has_method("hurt") and e.get("alive") == true:
-			var d := origin.distance_to(enemy_node.global_position)
-			if d < best_dist:
-				best_dist = d
-				best_pos = enemy_node.global_position
+	var best_gold_dist := INF
+	var has_gold := false
+	for e in _enemy_golds:
+		if e != null and is_instance_valid(e) and e.has_method("hurt") and e.get("alive") == true:
+			var d := origin.distance_to(e.global_position)
+			if d < best_gold_dist: best_gold_dist = d; best_pos = e.global_position; has_gold = true
+	if has_gold: return best_pos
+	var best_gray_dist := INF
+	for e in _enemy_grays:
+		if e != null and is_instance_valid(e) and e.has_method("hurt") and e.get("alive") == true:
+			var d := origin.distance_to(e.global_position)
+			if d < best_gray_dist: best_gray_dist = d; best_pos = e.global_position
 	return best_pos
-
 
 func _estimate_cover_half_extent(body: Node3D) -> float:
 	for child in body.get_children():
@@ -751,3 +1205,14 @@ func _is_slot_clear(pos: Vector3, existing: Array[Vector3], min_sep: float) -> b
 		if flat.distance_to(pos) < COVER_STANDOFF * 0.72:
 			return false
 	return true
+
+func get_team_spawn_z(team: int) -> float:
+	if battle_roles == null:
+		return 24.0 if team == BattleRoleConfigScript.Team.ALLY else -18.0
+	return battle_roles.get_spawn_z(team)
+
+
+func get_team_stance(team: int) -> String:
+	if battle_roles == null:
+		return "attacker" if team == BattleRoleConfigScript.Team.ALLY else "defender"
+	return battle_roles.get_stance_name(team)
