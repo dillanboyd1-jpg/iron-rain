@@ -48,6 +48,9 @@ func _ready() -> void:
 	add_child(mi)
 
 	# Glowing additive-blend trail behind the bullet (white tip -> orange tail).
+	contact_monitor = true
+	max_contacts_reported = 1
+	body_entered.connect(_on_body_entered)
 	var tracer := preload("res://bullet_tracer.gd").new()
 	add_child(tracer)
 
@@ -80,7 +83,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 func _on_body_entered(body: Node3D) -> void:
 	if body == self or body is RigidBody3D:
 		return
-	if body.has_method("take_damage"):
+	if body.has_method("hurt"):
+		body.hurt(float(damage), null)
+	elif body.has_method("take_damage"):
 		body.take_damage(damage)
 	queue_free()
 

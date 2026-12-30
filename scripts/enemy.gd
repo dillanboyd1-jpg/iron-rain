@@ -163,7 +163,7 @@ func _physics_process(delta: float) -> void:
 			var dist: float = to_target.length()
 			var has_los: bool = _has_line_of_sight(target)
 			if in_gold_duel and dist <= GOLD_DUEL_MELEE_DIST and has_los:
-				velocity = Vector3.ZERO
+				velocity = Vector3(0.0, velocity.y, 0.0)
 			elif dist > 0.05:
 				var move_dest: Vector3 = target.global_position
 				if _agent and _agent.is_inside_tree():
@@ -174,41 +174,44 @@ func _physics_process(delta: float) -> void:
 							move_dest = next_pt
 				var dir: Vector3 = move_dest - global_position
 				dir.y = 0.0
+				var _vy: float = velocity.y
 				velocity = dir.normalized() * move_speed if dir.length() > 0.05 else Vector3.ZERO
+				velocity.y = _vy
 			else:
-				velocity = Vector3.ZERO
+				velocity = Vector3(0.0, velocity.y, 0.0)
 
 			if in_gold_duel and dist <= GOLD_DUEL_MELEE_DIST and has_los:
 				_detour_hold_timer = 0.0
 				_progress_timer = 0.0
 				_progress_anchor = global_position
-				velocity = Vector3.ZERO
+				velocity = Vector3(0.0, velocity.y, 0.0)
 			elif has_los:
 				_detour_hold_timer = 0.0
 				_progress_timer = 0.0
 				_progress_anchor = global_position
 			else:
-				if _detour_hold_timer > 0.0:
-					_detour_hold_timer -= delta
-					velocity = _detour_steer * move_speed
-				else:
-					_progress_timer += delta
-					if _progress_timer >= 0.5:
-						var moved := global_position.distance_to(_progress_anchor)
-						_progress_anchor = global_position
-						_progress_timer = 0.0
-						if moved < 0.75 and dist > 0.05:
-							var fwd := to_target.normalized()
-							_detour_steer = _compute_gold_detour(fwd)
-							_detour_hold_timer = 0.6
-							velocity = _detour_steer * move_speed
+				# Direct aggressive charge toward target (no runaway sideways detour)
+				_detour_hold_timer = 0.0
+				if dist > 0.05:
+					var charge_dir: Vector3 = to_target.normalized()
+					var _vy_c: float = velocity.y
+					velocity = charge_dir * move_speed
+					velocity.y = _vy_c
 			if to_target.length() > 0.001:
 				rotation_degrees.y = rad_to_deg(atan2(to_target.x, to_target.z))
 		else:
-			velocity = Vector3.ZERO
+			var to_center: Vector3 = Vector3(-global_position.x, 0.0, -global_position.z)
+			if to_center.length() > 2.0:
+				var _vy_0: float = velocity.y
+				velocity = to_center.normalized() * move_speed
+				velocity.y = _vy_0
+			else:
+				velocity = Vector3(0.0, velocity.y, 0.0)
 
+		_apply_gravity(delta)
 		move_and_slide()
-		global_position.y = 0.0
+		if is_gold:
+			_clamp_gold_to_arena()
 		_try_cleave()
 		return
 
@@ -221,9 +224,13 @@ func _physics_process(delta: float) -> void:
 			away = Vector3(1.0, 0.0, 0.0)
 		else:
 			away = away.normalized()
+		var _vy: float = velocity.y
 		velocity = away * move_speed
+		velocity.y = _vy
+		_apply_gravity(delta)
 		move_and_slide()
-		global_position.y = 0.0
+		if is_gold:
+			_clamp_gold_to_arena()
 		rotation_degrees.y = rad_to_deg(atan2(away.x, away.z))
 		return
 
@@ -247,13 +254,15 @@ func _physics_process(delta: float) -> void:
 		var flee_dir := (global_position - nearest_gold.global_position)
 		flee_dir.y = 0.0
 		if flee_dir.length() > 0.05:
+			var _vy: float = velocity.y
 			velocity = flee_dir.normalized() * move_speed
+			velocity.y = _vy
+			_apply_gravity(delta)
 			move_and_slide()
-			global_position.y = 0.0
+			if is_gold:
+				_clamp_gold_to_arena()
 	else:
-		velocity = Vector3.ZERO
-
-	# 2. Acquire nearest visible soldier behind cover
+		velocity = Vector3(0.0, velocity.y, 0.0)
 	var prey: Node3D = null
 	var best_d := INF
 	for s in get_tree().get_nodes_in_group("soldier"):
@@ -428,3 +437,42 @@ func _compute_gold_detour(fwd: Vector3) -> Vector3:
 		_detour_dir = -1.0
 
 	return (fwd * 0.4 + right * _detour_dir * 0.92).normalized()
+
+# === IRON_RAIN_ENEMY_ROOF_PURSUIT_V1 ===
+# Vertical position clamps removed so pursued targets on slabs/roofs remain reachable.
+
+# === IRON_RAIN_PRESERVE_VY_3D_V1 ===
+func _apply_gravity(delta: float) -> void:
+	if is_on_floor():
+		if velocity.y < 0.0:
+			velocity.y = 0.0
+		return
+	var g: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+	velocity.y = maxf(velocity.y - g * delta, -35.0)
+
+# === IRON_RAIN_GOLD_BOUNDS_HARD_V2 ===
+func _clamp_gold_to_arena() -> void:
+	var max_xz: float = 42.0
+	var pos: Vector3 = global_position
+	var hit_edge: bool = false
+	if absf(pos.x) > max_xz:
+		pos.x = clampf(pos.x, -max_xz, max_xz)
+		hit_edge = true
+	if absf(pos.z) > max_xz:
+		pos.z = clampf(pos.z, -max_xz, max_xz)
+		hit_edge = true
+	if pos.y < -4.0:
+		pos.y = 0.5
+		hit_edge = true
+	if hit_edge:
+		var inward: Vector3 = Vector3(-pos.x, 0.0, -pos.z)
+		if inward.length_squared() > 0.001:
+			inward = inward.normalized()
+		else:
+			inward = Vector3(0.0, 0.0, -1.0)
+		global_position = pos + inward * 1.25
+		velocity = inward * (move_speed * 0.65)
+		_detour_steer = inward
+		_detour_hold_timer = 0.85
+		_progress_timer = 0.0
+		_progress_anchor = global_position

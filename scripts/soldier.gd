@@ -105,7 +105,7 @@ func _physics_process(delta: float) -> void:
 		away = Vector3(1.0, 0.0, 0.0) if away.length() < 0.05 else away.normalized()
 		velocity = away * move_speed
 		move_and_slide()
-		global_position.y = 0.0
+		# y preserved for multi-floor stairs & roofs
 		rotation_degrees.y = rad_to_deg(atan2(away.x, away.z))
 		return
 
@@ -114,7 +114,7 @@ func _physics_process(delta: float) -> void:
 	elif is_instance_valid(target) and (not target.is_inside_tree() or target.get("alive") != true):
 		target = null
 
-	if not is_instance_valid(target) or not _has_line_of_sight(target):
+	if not is_instance_valid(rally_target) and (not is_instance_valid(target) or not _has_line_of_sight(target)):
 		var visible_enemy := _acquire_enemy()
 		if visible_enemy:
 			target = visible_enemy
@@ -240,7 +240,7 @@ func _move() -> void:
 	var current_speed := move_speed * (1.25 if _under_fire_timer > 0.0 else 1.0)
 	velocity = dir * current_speed
 	move_and_slide()
-	global_position.y = 0.0
+	# y preserved for multi-floor stairs & roofs
 	rotation_degrees.y = rad_to_deg(atan2(dir.x, dir.z))
 
 
@@ -384,4 +384,12 @@ func set_bound_order(dest: Vector3, mode: String = "cover") -> void:
 func issue_manual_move(dest: Vector3, lock_seconds: float = 2.5) -> void:
 	_manual_order_timer = lock_seconds
 	_bound_mode = "hold"
+	set_move_target(dest)
+
+# === IRON_RAIN_SOLDIER_ROOF_RALLY_V1 ===
+func issue_rally_order(dest: Vector3, new_target: Node3D, lock_seconds: float = 3.0) -> void:
+	_manual_order_timer = lock_seconds
+	_bound_mode = "hold"
+	rally_target = new_target
+	target = new_target
 	set_move_target(dest)

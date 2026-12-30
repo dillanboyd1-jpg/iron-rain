@@ -2,7 +2,7 @@ extends RigidBody3D
 ## Inheritable 3D prism (elongated hexagonal crystal) bullet.
 ##
 ## Sibling of bullet_3d.gd: identical movement API (`fire_at()` / `activate()`),
-## linear + angular velocity, one-shot damage hitbox, and a short lifetime — but
+## linear + angular velocity, one-shot damage hitbox, and a short lifetime â€” but
 ## rendered as a faceted prism instead of a capsule.
 ##
 ## Usage:
@@ -33,8 +33,7 @@ func _ready() -> void:
 
 	var mi := MeshInstance3D.new()
 	var prism := PrismMesh.new()
-	prism.radius = radius
-	prism.height = length
+	prism.size = Vector3(radius * 2.0, length, radius * 2.0)
 	mi.mesh = prism
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = albedo_color
@@ -47,6 +46,9 @@ func _ready() -> void:
 	add_child(mi)
 
 	# Glowing additive-blend trail behind the bullet (white tip -> orange tail).
+	contact_monitor = true
+	max_contacts_reported = 1
+	body_entered.connect(_on_body_entered)
 	var tracer := preload("res://bullet_tracer.gd").new()
 	add_child(tracer)
 
@@ -76,7 +78,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 func _on_body_entered(body: Node3D) -> void:
 	if body == self or body is RigidBody3D:
 		return
-	if body.has_method("take_damage"):
+	if body.has_method("hurt"):
+		body.hurt(float(damage), null)
+	elif body.has_method("take_damage"):
 		body.take_damage(damage)
 	queue_free()
 
