@@ -617,6 +617,10 @@ func _spawn_friendly_reinforcements() -> void:
 			clone.promoted.connect(_on_soldier_promoted)
 
 
+	if soldiers_root != null:
+		for child in soldiers_root.get_children():
+			if child != null and is_instance_valid(child) and child.get("kills") == null:
+				pass
 func _get_allied_commander() -> Node3D:
 	for s in soldiers_root.get_children():
 		var s_node := s as Node3D
@@ -701,54 +705,111 @@ func _find_friendly_anchor(from_pos: Vector3) -> Node3D:
 	return best
 
 
+var _gray_cover_slots: Dictionary = {}
+var _gray_cover_timers: Dictionary = {}
+
+func _collect_gray_cover_anchors(obj_pos: Vector3) -> Array[Vector3]:
+	var anchors: Array[Vector3] = []
+	for grp in [&"cover", &"cover_nodes"]:
+		for n in get_tree().get_nodes_in_group(grp):
+			var node3d := n as Node3D
+			if node3d != null and node3d.is_inside_tree():
+				var ap := node3d.global_position
+				ap.y = 0.0
+				anchors.append(_clamp_to_arena_bounds(ap))
+	if anchors.size() < 6:
+		var offsets := [
+			Vector3(-6.0, 0.0, 4.0), Vector3(6.0, 0.0, 4.0),
+			Vector3(-10.0, 0.0, 0.0), Vector3(10.0, 0.0, 0.0),
+			Vector3(-5.0, 0.0, -5.0), Vector3(5.0, 0.0, -5.0),
+			Vector3(0.0, 0.0, 7.0), Vector3(0.0, 0.0, -7.0),
+		]
+		for off in offsets:
+			anchors.append(_clamp_to_arena_bounds(obj_pos + off))
+	return anchors
+
+func _pick_cover_for_gray(gray: Node3D, pos: Vector3, obj_pos: Vector3, threat_pos: Vector3, anchors: Array[Vector3], claimed: Dictionary) -> Vector3:
+	var best_pos := pos
+	var best_score := -999999.0
+	var duel_mids := _get_active_duel_midpoints()
+	for cand in anchors:
+		var slot := _push_outside_duel_zones(_clamp_to_arena_bounds(cand), duel_mids, DUEL_RING_RADIUS + 1.0)
+		var key := "%d_%d" % [int(round(slot.x * 0.5)), int(round(slot.z * 0.5))]
+		var claim_penalty := 18.0 if claimed.has(key) else 0.0
+		var dist_gray := pos.distance_to(slot)
+		var dist_obj := slot.distance_to(obj_pos)
+		var dist_threat := slot.distance_to(threat_pos)
+		# Reward bounding toward objective & staying near cover; penalize open exposure & hops
+		var open_penalty := maxf(0.0, 8.0 - dist_threat) * 1.4 if dist_threat < 4.5 else 0.0
+		var hop_penalty := absf(dist_gray - 7.5) * 0.45
+		var score := -(dist_obj * 1.35) - claim_penalty - open_penalty - hop_penalty
+		if score > best_score:
+			best_score = score
+			best_pos = slot
+	var final_key := "%d_%d" % [int(round(best_pos.x * 0.5)), int(round(best_pos.z * 0.5))]
+	claimed[final_key] = true
+	return best_pos
+
 func _step_enemy_grays_autonomous(delta: float) -> void:
 	if _enemy_grays.is_empty():
 		return
+	var obj_pos := _get_next_contested_objective_pos()
+	var anchors := _collect_gray_cover_anchors(obj_pos)
+	var claimed: Dictionary = {}
 	var r_sq := gray_separation_radius * gray_separation_radius
-	var advance_target: Vector3 = _get_next_contested_objective_pos()
 
 	for i in range(_enemy_grays.size()):
 		var gray := _enemy_grays[i]
+		if gray == null or not is_instance_valid(gray) or not gray.is_inside_tree():
+			continue
+		if gray.get("alive") == false or gray.get("in_gold_duel") == true:
+			continue
+		var _mo: Variant = gray.get("_manual_order_timer")
+		if (_mo is float or _mo is int) and float(_mo) > 0.0:
+			continue
+
+		var id := gray.get_instance_id()
 		var pos := gray.global_position
-		var anchor := _find_friendly_anchor(pos)
-		var desired := Vector3.ZERO
+		var flat_pos := Vector3(pos.x, 0.0, pos.z)
+		var threat_pos := _nearest_enemy_pos(flat_pos)
+		var _raw_t = _gray_cover_timers.get(id, 0.0)
+		var timer := (float(_raw_t) if (_raw_t is int or _raw_t is float) else 0.0) - delta
 
-		if anchor != null:
-			var to_anchor := anchor.global_position - pos
-			to_anchor.y = 0.0
-			if to_anchor.length() <= gray_aggro_radius and to_anchor.length() > 0.15:
-				desired = to_anchor.normalized() * gray_move_speed
+		var goal: Vector3 = _gray_cover_slots.get(id, flat_pos)
+		if timer <= 0.0 or flat_pos.distance_to(goal) < 1.35 or not _gray_cover_slots.has(id):
+			goal = _pick_cover_for_gray(gray, flat_pos, obj_pos, threat_pos, anchors, claimed)
+			_gray_cover_slots[id] = goal
+			_gray_cover_timers[id] = randf_range(1.6, 3.0)
+		else:
+			var slot_key := "%d_%d" % [int(round(goal.x * 0.5)), int(round(goal.z * 0.5))]
+			claimed[slot_key] = true
 
-		if desired == Vector3.ZERO:
-			var to_front := advance_target - pos
-			to_front.y = 0.0
-			if to_front.length() > 0.5:
-				desired = to_front.normalized() * (gray_move_speed * 0.72)
-
+		var to_goal := goal - flat_pos
+		to_goal.y = 0.0
 		var sep := Vector3.ZERO
-		var neighbor_hits := 0
 		for j in range(_enemy_grays.size()):
 			if i == j:
 				continue
 			var other := _enemy_grays[j]
-			var diff := pos - other.global_position
-			diff.y = 0.0
+			if other == null or not is_instance_valid(other) or not other.is_inside_tree():
+				continue
+			var diff := flat_pos - Vector3(other.global_position.x, 0.0, other.global_position.z)
 			var d_sq := diff.length_squared()
 			if d_sq > 0.0001 and d_sq < r_sq:
-				var dist := sqrt(d_sq)
-				sep += (diff / dist) * ((gray_separation_radius - dist) / gray_separation_radius)
-				neighbor_hits += 1
-				if neighbor_hits >= 8:
-					break
+				sep += diff.normalized() * (1.0 - sqrt(d_sq) / maxf(0.1, gray_separation_radius))
 
-		var vel := desired + sep.limit_length(1.5) * gray_move_speed * gray_separation_weight
-		if gray is CharacterBody3D:
-			var body := gray as CharacterBody3D
-			body.velocity = Vector3(vel.x, body.velocity.y, vel.z)
-			body.move_and_slide()
+		var desired := Vector3.ZERO
+		if to_goal.length() > 0.85:
+			desired = to_goal.normalized() * gray_move_speed + sep * 1.4
 		else:
-			gray.global_position = _clamp_to_arena_bounds(pos + vel * delta)
+			desired = sep * 0.6
 
+		if gray.has_method(&"set_bound_order"):
+			gray.call(&"set_bound_order", goal, "cover")
+		elif gray is CharacterBody3D:
+			var cb := gray as CharacterBody3D
+			cb.velocity = Vector3(desired.x, cb.velocity.y, desired.z)
+			cb.move_and_slide()
 
 func _process(delta: float) -> void:
 	_bound_timer -= delta
@@ -934,33 +995,26 @@ func _update_gray_bounding() -> void:
 		var dist := to_enemy.length()
 		if dist < 0.1:
 			continue
-		var forward := to_enemy.normalized()
-		var right := Vector3(-forward.z, 0.0, forward.x)
-		var flank_side := -1.0 if (i % 2 == 0) else 1.0
-
-		if team == _active_bound_team:
-			if dist > 3.2:
-				var step := minf(5.5, maxf(2.5, dist - 3.0))
-				var peek_offset := right * (flank_side * 2.8)
-				var dest := _push_outside_duel_zones(
-					g.global_position + forward * step + peek_offset,
-					duel_mids,
-					DUEL_RING_RADIUS
-				)
-				g.call("set_bound_order", dest, "bound")
-			else:
-				g.call("set_bound_order", _clamp_to_arena_bounds(g.global_position), "cover")
+		var obj_pos := _get_next_contested_objective_pos()
+		var anchors := _collect_gray_cover_anchors(obj_pos)
+		var flat_pos := Vector3(g.global_position.x, 0.0, g.global_position.z)
+		var threat_pos := _nearest_enemy_pos(flat_pos)
+		var ally_claimed: Dictionary = {}
+		var cover_slot := _pick_cover_for_gray(g, flat_pos, obj_pos, threat_pos, anchors, ally_claimed)
+		if team == _active_bound_team and dist > 5.5:
+			var step_dest := _push_outside_duel_zones(flat_pos.lerp(cover_slot, 0.65), duel_mids, DUEL_RING_RADIUS + 1.0)
+			step_dest.y = g.global_position.y
+			g.call("set_bound_order", step_dest, "bound")
 		else:
-			var cover_dest := _push_outside_duel_zones(
-				g.global_position + right * (flank_side * 1.6),
-				duel_mids,
-				DUEL_RING_RADIUS
-			)
-			g.call("set_bound_order", cover_dest, get_team_order_mode(BattleRoleConfigScript.Team.ALLY))
+			var hold_cover := _push_outside_duel_zones(cover_slot, duel_mids, DUEL_RING_RADIUS + 1.0)
+			hold_cover.y = g.global_position.y
+			g.call("set_bound_order", hold_cover, "cover")
 
 
 func _on_enemy_died(_e: Node3D) -> void:
 	_kills += 1
+	_enemy_grays = _enemy_grays.filter(func(n): return n != null and is_instance_valid(n) and n.get("alive") == true)
+	_enemy_golds = _enemy_golds.filter(func(n): return n != null and is_instance_valid(n) and n.get("alive") == true)
 	if _enemies_alive() == 0 and not _game_over and _all_objectives_allied():
 		_game_over = true
 		hud.text += "\n\n  [ VICTORY - " + get_role_outcome_label(true) + " ]"
@@ -1377,6 +1431,8 @@ func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vecto
 			var g = enemy_scene_script.new()
 			g.name = "DropPodGold_%d_%d" % [_wave, randi() % 10000]
 			g.is_gold = true
+			g.in_gold_duel = false
+			g.duel_opponent = null
 			g.position = gold_pos
 			g.remove_from_group(&"enemy_grays")
 			g.add_to_group(&"enemy_golds")
@@ -1397,6 +1453,8 @@ func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vecto
 				var e = enemy_scene_script.new()
 				e.name = "DropPodTrooper_%d_%d_%d" % [_wave, i + 1, randi() % 10000]
 				e.is_gold = false
+				e.in_gold_duel = false
+				e.duel_opponent = null
 				e.position = land_pos
 				e.remove_from_group(&"enemy_golds")
 				e.add_to_group(&"enemy_grays")
