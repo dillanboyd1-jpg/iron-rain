@@ -753,6 +753,7 @@ func _process(delta: float) -> void:
 	if _wave_delay <= 0.0 and _enemies_alive() == 0:
 		_spawn_wave()
 		_wave_delay = WAVE_DELAY
+	_tick_role_waves(delta)
 	hud.text = _build_hud()
 
 
@@ -1233,3 +1234,87 @@ func get_role_outcome_label(is_victory: bool) -> String:
 	if is_victory:
 		return "ASSAULT COMPLETE - objective cleared" if stance == "attacker" else "DEFENSE HELD - hostiles repelled"
 	return "ASSAULT FAILED - legion wiped" if stance == "attacker" else "DEFENSE BREACHED - line collapsed"
+
+var _attacker_wave_timer := 18.0
+var _defender_wave_timer := 14.0
+
+func _get_attacker_team() -> int:
+	if battle_roles != null and battle_roles.has_method(&"is_attacker"):
+		return BattleRoleConfigScript.Team.ALLY if battle_roles.call(&"is_attacker", BattleRoleConfigScript.Team.ALLY) else BattleRoleConfigScript.Team.ENEMY
+	return BattleRoleConfigScript.Team.ALLY
+
+func _get_defender_team() -> int:
+	return BattleRoleConfigScript.Team.ENEMY if _get_attacker_team() == BattleRoleConfigScript.Team.ALLY else BattleRoleConfigScript.Team.ALLY
+
+func _tick_role_waves(delta: float) -> void:
+	if _game_over:
+		return
+	_attacker_wave_timer -= delta
+	_defender_wave_timer -= delta
+	if _defender_wave_timer <= 0.0:
+		_defender_wave_timer = 16.0
+		_spawn_defender_edge_wave(_get_defender_team())
+	if _attacker_wave_timer <= 0.0:
+		_attacker_wave_timer = 20.0
+		_spawn_attacker_drop_ship_wave(_get_attacker_team())
+
+func _spawn_defender_edge_wave(team: int) -> void:
+	var obj: Vector3 = battle_roles.get(&"objective_pos") if battle_roles != null else Vector3.ZERO
+	var z_edge := get_team_spawn_z(team)
+	var dir_z := 1.0 if z_edge < obj.z else -1.0
+	var count := 4
+	for i in range(count):
+		var x := lerpf(-22.0, 22.0, float(i) / maxf(1.0, float(count - 1)))
+		var spawn_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(Vector3(x, 0.0, z_edge + dir_z * 2.0)), _get_active_duel_midpoints(), 6.0)
+		if team == BattleRoleConfigScript.Team.ALLY:
+			_spawn_friendly_reinforcements()
+		else:
+			var e = enemy_scene_script.new()
+			e.name = "DefenderEdge_%d_%d" % [_wave, i + 1]
+			e.is_gold = false
+			e.position = spawn_pos
+			e.remove_from_group(&"enemy_golds")
+			e.add_to_group(&"enemy_grays")
+			_enemy_grays_root.add_child(e)
+			if e.has_method(&"set_bound_order"):
+				e.call(&"set_bound_order", obj, "hold")
+
+func _spawn_attacker_drop_ship_wave(team: int) -> void:
+	var obj: Vector3 = battle_roles.get(&"objective_pos") if battle_roles != null else Vector3.ZERO
+	var z_spawn := get_team_spawn_z(team)
+	var push_dir := -1.0 if z_spawn > obj.z else 1.0
+	var drop_center := _push_outside_duel_zones(_clamp_to_arena_bounds(Vector3(randf_range(-12.0, 12.0), 0.0, obj.z + push_dir * 7.0)), _get_active_duel_midpoints(), 6.0)
+	var ship := Node3D.new()
+	ship.name = "AttackerDropShip_%d" % _wave
+	var hull := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(6.5, 1.6, 9.5)
+	hull.mesh = box
+	ship.add_child(hull)
+	ship.global_position = drop_center + Vector3(0.0, 22.0, 0.0)
+	add_child(ship)
+	var tween := create_tween()
+	tween.tween_property(ship, "global_position:y", drop_center.y + 4.5, 1.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(_deploy_drop_ship.bind(ship, team, drop_center, obj))
+
+func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vector3) -> void:
+	if not is_instance_valid(ship):
+		return
+	for i in range(4):
+		var offset := Vector3((float(i) - 1.5) * 2.6, 0.0, randf_range(-1.5, 1.5))
+		var land_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + offset), _get_active_duel_midpoints(), 6.0)
+		if team == BattleRoleConfigScript.Team.ALLY:
+			_spawn_friendly_reinforcements()
+		else:
+			var e = enemy_scene_script.new()
+			e.name = "DropPodTrooper_%d_%d" % [_wave, i + 1]
+			e.is_gold = false
+			e.position = land_pos
+			e.remove_from_group(&"enemy_golds")
+			e.add_to_group(&"enemy_grays")
+			_enemy_grays_root.add_child(e)
+			if e.has_method(&"set_bound_order"):
+				e.call(&"set_bound_order", obj, "bound")
+	var liftoff := create_tween()
+	liftoff.tween_property(ship, "global_position:y", drop_center.y + 36.0, 1.1)
+	liftoff.tween_callback(ship.queue_free)
