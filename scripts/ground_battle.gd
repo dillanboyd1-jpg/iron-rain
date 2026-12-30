@@ -1367,21 +1367,49 @@ func _spawn_attacker_drop_ship_wave(team: int) -> void:
 func _deploy_drop_ship(ship: Node3D, team: int, drop_center: Vector3, obj: Vector3) -> void:
 	if not is_instance_valid(ship):
 		return
-	for i in range(4):
-		var offset := Vector3((float(i) - 1.5) * 2.6, 0.0, randf_range(-1.5, 1.5))
-		var land_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + offset), _get_active_duel_midpoints(), 6.0)
-		if team == BattleRoleConfigScript.Team.ALLY:
+	var duel_mids := _get_active_duel_midpoints()
+	if team == BattleRoleConfigScript.Team.ALLY:
+		for i in range(4):
 			_spawn_friendly_reinforcements()
-		else:
-			var e = enemy_scene_script.new()
-			e.name = "DropPodTrooper_%d_%d" % [_wave, i + 1]
-			e.is_gold = false
-			e.position = land_pos
-			e.remove_from_group(&"enemy_golds")
-			e.add_to_group(&"enemy_grays")
-			_enemy_grays_root.add_child(e)
-			if e.has_method(&"set_bound_order"):
-				e.call(&"set_bound_order", obj, "bound")
+	else:
+		var gold_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + Vector3(0.0, 0.0, -1.2)), duel_mids, 6.0)
+		if enemy_scene_script != null:
+			var g = enemy_scene_script.new()
+			g.name = "DropPodGold_%d_%d" % [_wave, randi() % 10000]
+			g.is_gold = true
+			g.position = gold_pos
+			g.remove_from_group(&"enemy_grays")
+			g.add_to_group(&"enemy_golds")
+			if _enemy_golds_root != null:
+				_enemy_golds_root.add_child(g)
+			else:
+				add_child(g)
+			if g not in _enemy_golds:
+				_enemy_golds.append(g)
+			if g.has_signal(&"died") and not g.died.is_connected(_on_enemy_died):
+				g.died.connect(_on_enemy_died)
+			if g.has_method(&"set_bound_order"):
+				g.call(&"set_bound_order", obj, "bound")
+		for i in range(4):
+			var offset := Vector3((float(i) - 1.5) * 2.6, 0.0, randf_range(0.5, 2.5))
+			var land_pos := _push_outside_duel_zones(_clamp_to_arena_bounds(drop_center + offset), duel_mids, 6.0)
+			if enemy_scene_script != null:
+				var e = enemy_scene_script.new()
+				e.name = "DropPodTrooper_%d_%d_%d" % [_wave, i + 1, randi() % 10000]
+				e.is_gold = false
+				e.position = land_pos
+				e.remove_from_group(&"enemy_golds")
+				e.add_to_group(&"enemy_grays")
+				if _enemy_grays_root != null:
+					_enemy_grays_root.add_child(e)
+				else:
+					add_child(e)
+				if e not in _enemy_grays:
+					_enemy_grays.append(e)
+				if e.has_signal(&"died") and not e.died.is_connected(_on_enemy_died):
+					e.died.connect(_on_enemy_died)
+				if e.has_method(&"set_bound_order"):
+					e.call(&"set_bound_order", obj, "bound")
 	var liftoff := create_tween()
 	liftoff.tween_property(ship, "global_position:y", drop_center.y + 36.0, 1.1)
 	liftoff.tween_callback(ship.queue_free)
