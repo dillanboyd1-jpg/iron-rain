@@ -40,6 +40,8 @@ var _bound_mode: String = "hold"
 var _manual_order_timer: float = 0.0
 
 func _ready() -> void:
+	kills = 0
+	is_veteran = false
 	hp = max_hp
 	collision_layer = 2
 	collision_mask = 1 | 2
@@ -352,9 +354,12 @@ func _apply_upgrade() -> void:
 	is_veteran = true
 	if _body:
 		var mat := _body.get_material_override()
-		mat.albedo_color = Color(0.28, 0.32, 0.38)
-		mat.rim_enabled = true
-		mat.rim = 0.8
+		if mat != null:
+			mat = mat.duplicate() as StandardMaterial3D
+			_body.material_override = mat
+			mat.albedo_color = Color(0.28, 0.32, 0.38)
+			mat.rim_enabled = true
+			mat.rim = 0.8
 	if _cone:
 		var visor_mat := _make_material(Color(0.2, 0.9, 1.0))
 		visor_mat.emission_enabled = true
