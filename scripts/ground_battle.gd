@@ -606,7 +606,7 @@ func _spawn_friendly_reinforcements() -> void:
 		var row := int(i / cols)
 		var col := i % cols
 		var x_offset := (float(col) - float(cols - 1) * 0.5) * friendly_col_spacing
-		var z_pos := friendly_spawn_z + float(row) * friendly_row_spacing
+		var z_pos := get_team_spawn_z(BattleRoleConfigScript.Team.ALLY) + float(row) * friendly_row_spacing
 		clone.position = _clamp_to_arena_bounds(Vector3(x_offset, 0.0, z_pos))
 		soldiers_root.add_child(clone)
 		_total_soldiers += 1
@@ -695,7 +695,7 @@ func _step_enemy_grays_autonomous(delta: float) -> void:
 	if _enemy_grays.is_empty():
 		return
 	var r_sq := gray_separation_radius * gray_separation_radius
-	var advance_target := Vector3(0.0, 0.0, 4.0)
+	var advance_target: Vector3 = battle_roles.get(&"objective_pos") if battle_roles != null else Vector3(0.0, 0.0, 4.0)
 
 	for i in range(_enemy_grays.size()):
 		var gray := _enemy_grays[i]
@@ -793,7 +793,7 @@ func _spawn_wave() -> void:
 		var col := slot_in_lane % cols_per_lane
 		var lane_offset_x := (float(col) - float(cols_per_lane - 1) * 0.5) * 2.4
 		var spread_x := float(lane_centers[lane_idx]) + lane_offset_x
-		var z_pos := -16.0 - float(row) * 2.4 - randf_range(-0.8, 0.8)
+		var z_pos := get_team_spawn_z(BattleRoleConfigScript.Team.ENEMY) - float(row) * 2.4 - randf_range(-0.8, 0.8)
 		e.position = _clamp_to_arena_bounds(Vector3(spread_x, 0.0, z_pos))
 		e.remove_from_group(&"enemy_golds")
 		e.add_to_group(&"enemy_grays")
@@ -827,7 +827,7 @@ func _ensure_commander_alive() -> void:
 			return
 	var cmdr: CharacterBody3D = commander_script.new()
 	cmdr.name = "Commander"
-	cmdr.position = Vector3(0.0, 0.0, 6.0)
+	cmdr.position = Vector3(0.0, 0.0, get_team_spawn_z(BattleRoleConfigScript.Team.ALLY) * 0.25)
 	soldiers_root.add_child(cmdr)
 	cmdr.died.connect(_on_soldier_died)
 	cmdr.promoted.connect(_on_soldier_promoted)
