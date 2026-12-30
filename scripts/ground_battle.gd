@@ -639,6 +639,10 @@ func _compute_commander_escape_goal(cmdr: Node3D) -> Vector3:
 		clamped.x = clampf(clamped.x, -CAM_BOUNDS_X + 3.0, CAM_BOUNDS_X - 3.0); clamped.z = clampf(clamped.z, -CAM_BOUNDS_Z + 3.0, CAM_BOUNDS_Z - 3.0)
 		var d_err := absf(clamped.distance_to(threat) - engage_dist)
 		var score := -d_err * 0.8
+		for mid in duel_mids:
+			var m := mid; m.y = clamped.y
+			if clamped.distance_to(m) < DUEL_RING_RADIUS + 1.5:
+				score -= 50.0
 		if score > best_score: best_score = score; best_goal = clamped
 	return best_goal
 
@@ -649,7 +653,7 @@ func _step_allied_commander_autonomous(delta: float) -> void:
 	_cmdr_replan_timer -= delta
 	var _cur_dist := pos.distance_to(_nearest_enemy_pos(pos))
 	var _prev_dist := _cmdr_last_check_pos.distance_to(_nearest_enemy_pos(_cmdr_last_check_pos))
-	if not _cmdr_has_goal or _cmdr_replan_timer <= 0.0 or (_cmdr_has_goal and _cur_dist > _prev_dist + 0.5): _cmdr_goal = _compute_commander_escape_goal(cmdr); _cmdr_has_goal = true; _cmdr_replan_timer = commander_replan_interval
+	if not _cmdr_has_goal or _cmdr_replan_timer <= 0.0 or (_cmdr_has_goal and _cur_dist > _prev_dist + 0.5): _cmdr_goal = _compute_commander_escape_goal(cmdr); _cmdr_has_goal = true; _cmdr_last_check_pos = pos; _cmdr_replan_timer = commander_replan_interval
 	var to_goal := _cmdr_goal - pos; to_goal.y = 0.0
 	var vel := to_goal.normalized() * commander_move_speed if to_goal.length() > 0.8 else Vector3.ZERO
 	if cmdr is CharacterBody3D:
@@ -1293,8 +1297,6 @@ func _tick_role_waves(delta: float) -> void:
 			_last_stand_active = true
 			_order_defenders_to(active_obj, "hold")
 			return
-	if _last_stand_active:
-		return
 	if _defender_respawn_cd > 0.0:
 		_defender_respawn_cd -= delta
 	var threshold := float(_defender_start_count) * 0.4
@@ -1305,6 +1307,8 @@ func _tick_role_waves(delta: float) -> void:
 	if _attacker_wave_timer <= 0.0:
 		_attacker_wave_timer = randf_range(30.0, 60.0)
 		_spawn_attacker_drop_ship_wave(atk_team)
+	if _last_stand_active:
+		return
 
 func _spawn_defender_edge_wave(team: int) -> void:
 	var obj: Vector3 = _get_active_objective_pos()
