@@ -857,6 +857,7 @@ func _clamp_to_arena_bounds(pos: Vector3) -> Vector3:
 
 
 func _push_outside_duel_zones(pos: Vector3, duel_mids: Array[Vector3], min_radius: float) -> Vector3:
+	var keep_y := pos.y
 	var out := _clamp_to_arena_bounds(pos)
 	for mid in duel_mids:
 		var offset := out - mid
@@ -865,6 +866,7 @@ func _push_outside_duel_zones(pos: Vector3, duel_mids: Array[Vector3], min_radiu
 		if d < min_radius:
 			var dir := Vector3(1.0, 0.0, 0.0) if d < 0.05 else offset.normalized()
 			out = _clamp_to_arena_bounds(mid + dir * (min_radius + 0.5))
+	out.y = keep_y
 	return out
 
 
