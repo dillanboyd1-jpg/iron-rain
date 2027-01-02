@@ -299,11 +299,13 @@ func _get_active_duel_midpoint_within(radius: float) -> Vector3:
 			if not is_instance_valid(e):
 				continue
 			var opp: Node3D = e.get("duel_opponent")
-			if is_instance_valid(opp) and opp.is_inside_tree():
-				var mid: Vector3 = (e.global_position + opp.global_position) * 0.5
-				mid.y = 0.0
-				if global_position.distance_to(mid) <= radius:
-					return mid
+			if opp == null or not is_instance_valid(opp) or opp.is_queued_for_deletion() or not opp.is_inside_tree():
+				continue
+			# Guard the duel_opponent before casting or using it
+			var mid: Vector3 = (e.global_position + opp.global_position) * 0.5
+			mid.y = 0.0
+			if global_position.distance_to(mid) <= radius:
+				return mid
 	return Vector3.INF
 
 
