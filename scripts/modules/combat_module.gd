@@ -34,9 +34,8 @@ static func acquire_best_enemy(unit: Node3D, candidates: Array, skip_gold_duels:
 		if not candidate or not candidate.is_inside_tree():
 			continue
 		
-		if skip_gold_duels and candidate.has_method("is_gold_duel"):
-			if candidate.is_gold_duel():
-				continue
+		if skip_gold_duels and candidate.get("in_gold_duel") == true:
+			continue
 		
 		# Simple scoring system - could be expanded based on game requirements
 		var distance = unit.position.distance_to(candidate.position)
@@ -63,9 +62,12 @@ static func get_active_duel_midpoint_within(unit: Node3D, soldiers: Array, radiu
 		if not soldier or not soldier.is_inside_tree():
 			continue
 		
-		if soldier.has_method("is_active_duel") and soldier.is_active_duel():
-			if unit_position.distance_to(soldier.position) <= radius:
-				valid_duels.append(soldier)
+		# Check if soldier is in a gold duel and has a valid duel opponent
+		if soldier.get("in_gold_duel") == true:
+			var duel_opponent = soldier.get("duel_opponent")
+			if duel_opponent and duel_opponent.is_inside_tree() and duel_opponent.get("alive") == true:
+				if unit_position.distance_to(soldier.position) <= radius:
+					valid_duels.append(soldier)
 	
 	if valid_duels.is_empty():
 		return Vector3.ZERO
@@ -89,14 +91,9 @@ static func get_alive_count(entities: Array, team_filter: int = -1) -> int:
 			continue
 		
 		# Check if entity has alive property
-		if entity.has_method("is_alive"):
-			if entity.is_alive():
-				if team_filter == -1 or entity.team == team_filter:
-					count += 1
-		elif entity.has_property("alive"):
-			if entity.alive == true:
-				if team_filter == -1 or entity.team == team_filter:
-					count += 1
+		if entity.get("alive") == true:
+			if team_filter == -1 or entity.team == team_filter:
+				count += 1
 		else:
 			# If no alive property exists, count it as alive (assuming it's valid)
 			count += 1

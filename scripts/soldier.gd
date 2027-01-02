@@ -96,6 +96,18 @@ func _make_material(col: Color) -> StandardMaterial3D:
 	return mat
 
 
+func _stop_horizontal_velocity() -> void:
+	velocity.x = 0.0
+	velocity.z = 0.0
+
+
+func clear_manual_order() -> void:
+	_manual_move_active = false
+	_manual_order_timer = 0.0
+	rally_target = null
+	_stop_horizontal_velocity()
+
+
 func _physics_process(delta: float) -> void:
 	if not alive:
 		return
@@ -169,7 +181,7 @@ func _physics_process(delta: float) -> void:
 	if _moving:
 		_move()
 	else:
-		velocity = Vector3.ZERO
+		_stop_horizontal_velocity()
 
 	if is_instance_valid(target) and alive and target.get("in_gold_duel") != true:
 		_try_fire()
@@ -246,7 +258,7 @@ func _move() -> void:
 	if pos_xz.distance_to(target_xz) <= ARRIVE_DIST:
 		_moving = false
 		_manual_move_active = false  # Clear manual move flag on arrival
-		velocity = Vector3.ZERO
+		_stop_horizontal_velocity()
 		return
 
 	var dest := move_target
@@ -261,7 +273,7 @@ func _move() -> void:
 	if dir.length_squared() < 0.01:
 		_moving = false
 		_manual_move_active = false  # Clear manual move flag on zero direction
-		velocity = Vector3.ZERO
+		_stop_horizontal_velocity()
 		return
 	else:
 		dir = dir.normalized()
