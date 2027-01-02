@@ -41,7 +41,6 @@ var _manual_order_timer: float = 0.0
 var _manual_move_active: bool = false  # New flag to track manual move state
 
 # Preload modules
-var MovementModule = preload("res://scripts/modules/movement_module.gd")
 var CombatModule = preload("res://scripts/modules/combat_module.gd")
 
 func _ready() -> void:
@@ -105,9 +104,9 @@ func _physics_process(delta: float) -> void:
 	_under_fire_timer = maxf(0.0, _under_fire_timer - delta)
 
 	# Glory Code: step back and hold fire inside an active Gold duel zone
-	var duel_midpoint := CombatModule.get_active_duel_midpoint_within(self, get_tree().get_nodes_in_group("soldier"), GOLD_DUEL_EXCLUSION)
+	var duel_midpoint: Vector3 = CombatModule.get_active_duel_midpoint_within(self, get_tree().get_nodes_in_group("soldier"), GOLD_DUEL_EXCLUSION)
 	if duel_midpoint != Vector3.ZERO:
-		var away := global_position - duel_midpoint
+		var away: Vector3 = global_position - duel_midpoint
 		away.y = 0.0
 		# Safe normalization to prevent zero vector issues
 		if away.length_squared() < 0.01:
