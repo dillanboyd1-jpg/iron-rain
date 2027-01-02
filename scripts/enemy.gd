@@ -295,6 +295,9 @@ func clear_gold_duel() -> void:
 func _get_active_duel_midpoint_within(radius: float) -> Vector3:
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if e and e.is_inside_tree() and e.alive and e.get("is_gold") == true and e.get("in_gold_duel") == true:
+			# Check if the enemy node itself is valid before accessing its properties
+			if not is_instance_valid(e):
+				continue
 			var opp: Node3D = e.get("duel_opponent")
 			if is_instance_valid(opp) and opp.is_inside_tree():
 				var mid: Vector3 = (e.global_position + opp.global_position) * 0.5
