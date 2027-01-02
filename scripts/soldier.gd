@@ -104,7 +104,11 @@ func _physics_process(delta: float) -> void:
 	if duel_midpoint != Vector3.INF:
 		var away := global_position - duel_midpoint
 		away.y = 0.0
-		away = Vector3(1.0, 0.0, 0.0) if away.length() < 0.05 else away.normalized()
+		# Safe normalization to prevent zero vector issues
+		if away.length_squared() < 0.01:
+			away = Vector3(1.0, 0.0, 0.0)
+		else:
+			away = away.normalized()
 		velocity = away * move_speed
 		move_and_slide()
 		# y preserved for multi-floor stairs & roofs
@@ -145,14 +149,18 @@ func _physics_process(delta: float) -> void:
 			else:
 				var dir := target.global_position - global_position
 				dir.y = 0.0
-				if dir.length() > 0.05:
+				# Safe normalization to prevent zero vector issues
+				if dir.length_squared() < 0.01:
+					velocity = Vector3.ZERO
+					return
+				else:
 					dir = dir.normalized()
-					var stop_dist := minf(dist_to_target, base_range)
-					var step := maxf(0.0, minf(1.5, stop_dist - 0.5))
-					if step > 0.0:
-						var advance := global_position + dir * step
-						advance.y = 0.0
-						set_move_target(advance)
+				var stop_dist := minf(dist_to_target, base_range)
+				var step := maxf(0.0, minf(1.5, stop_dist - 0.5))
+				if step > 0.0:
+					var advance := global_position + dir * step
+					advance.y = 0.0
+					set_move_target(advance)
 
 	if _moving:
 		_move()
@@ -188,9 +196,11 @@ func _find_nearest_personal_cover(threat_pos: Vector3) -> Vector3:
 	for c: Node3D in covers:
 		var away := c.global_position - threat_pos
 		away.y = 0.0
-		if away.length() < 0.01:
+		# Safe normalization to prevent zero vector issues
+		if away.length_squared() < 0.01:
 			continue
-		away = away.normalized()
+		else:
+			away = away.normalized()
 		var side := Vector3(-away.z, 0.0, away.x)
 		var personal_offset := (float(get_index() % 3) - 1.0) * 1.15
 		for offset: float in [1.4, 1.8, 2.2]:
@@ -198,8 +208,13 @@ func _find_nearest_personal_cover(threat_pos: Vector3) -> Vector3:
 			candidate.y = 0.0
 			var from := candidate + Vector3(0.0, 1.1, 0.0)
 			var to := threat_pos + Vector3(0.0, 1.1, 0.0)
+			# Optimized raycast - check if we have a valid space state before casting
+			if space == null:
+				continue
 			var query := PhysicsRayQueryParameters3D.create(from, to, 1)
-			if space.intersect_ray(query).is_empty():
+			var result := space.intersect_ray(query)
+			# Skip if there's no intersection (we found a clear spot)
+			if not result.is_empty():
 				continue
 			var d := global_position.distance_to(candidate)
 			if d < best_dist:
@@ -234,10 +249,12 @@ func _move() -> void:
 
 	var dir := dest - global_position
 	dir.y = 0.0
-	if dir.length() < 0.05:
+	# Safe normalization to prevent zero vector issues
+	if dir.length_squared() < 0.01:
 		velocity = Vector3.ZERO
 		return
-	dir = dir.normalized()
+	else:
+		dir = dir.normalized()
 
 	var current_speed := move_speed * (1.25 if _under_fire_timer > 0.0 else 1.0)
 	velocity = dir * current_speed
@@ -247,7 +264,13 @@ func _move() -> void:
 
 
 func _has_line_of_sight(enemy: Node3D) -> bool:
+	if enemy == null or not enemy.is_inside_tree():
+		return false
+	
 	var space := get_world_3d().direct_space_state
+	if space == null:
+		return false
+		
 	var from := global_position + Vector3(0.0, 1.1, 0.0)
 	var to := enemy.global_position + Vector3(0.0, 1.1, 0.0)
 	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
