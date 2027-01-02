@@ -1018,6 +1018,9 @@ func _on_enemy_died(_e: Node3D) -> void:
 	if _enemies_alive() == 0 and not _game_over and _all_objectives_allied():
 		_game_over = true
 		hud.text += "\n\n  [ VICTORY - " + get_role_outcome_label(true) + " ]"
+	
+	# Ensure duel ring cleanup happens immediately before node is freed
+	_update_duel_ring()
 
 
 func _on_soldier_died(_s: Node3D) -> void:

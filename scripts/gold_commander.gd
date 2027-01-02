@@ -212,6 +212,14 @@ func _reset_detour_state() -> void:
 	_last_pos = global_position
 
 
+func _clear_gold_duel() -> void:
+	in_gold_duel = false
+	duel_opponent = null
+	# Clear any retreat/backpedal velocity
+	velocity = Vector3.ZERO
+	_reset_detour_state()
+
+
 func _update_progress_detour(delta: float, goal_node: Node3D) -> void:
 	if not is_instance_valid(goal_node):
 		return
@@ -352,7 +360,7 @@ func die(from: Node3D) -> void:
 		return
 	alive = false
 	hp = 0.0
-	clear_gold_duel()
+	_clear_gold_duel()
 	if from is Node3D and from.is_inside_tree() and from.has_method("_record_kill"):
 		from._record_kill()
 	died.emit(self)
