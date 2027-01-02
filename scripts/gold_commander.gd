@@ -118,7 +118,7 @@ func _physics_process(delta: float) -> void:
 
 	if in_gold_duel:
 		if not is_instance_valid(duel_opponent) or not duel_opponent.is_inside_tree() or duel_opponent.get("alive") != true:
-			clear_gold_duel()
+			_clear_gold_duel()
 
 	if not in_gold_duel:
 		for e in get_tree().get_nodes_in_group("enemy"):
@@ -345,6 +345,10 @@ func hurt(amount: float, from: Node3D) -> void:
 	_flash()
 	if hp <= 0.0:
 		die(from)
+
+
+func _exit_tree() -> void:
+	_clear_gold_duel()
 
 
 func _flash() -> void:

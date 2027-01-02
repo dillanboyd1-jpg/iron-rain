@@ -309,14 +309,21 @@ func _update_duel_ring() -> void:
 	for s in soldiers_root.get_children():
 		if s.get("alive") == true and s.get("role") == 1 and s.get("in_gold_duel") == true:
 			var opp := s.get("duel_opponent") as Node3D
-			if is_instance_valid(opp) and opp.is_inside_tree():
-				var s_node := s as Node3D
-				if s_node:
-					var mid: Vector3 = (s_node.global_position + opp.global_position) * 0.5
-					mid.y = 0.06
-					_duel_ring.global_position = mid
-					_duel_ring.visible = true
-					return
+			# Validate both soldiers are valid, in tree, alive, and mutually paired
+			if is_instance_valid(opp) and opp.is_inside_tree() and opp.get("alive") == true:
+				# Validate mutual pairing - opponent should also be in a gold duel with this soldier
+				var opp_duel_opponent := opp.get("duel_opponent") as Node3D
+				if is_instance_valid(opp_duel_opponent) and opp_duel_opponent.is_inside_tree() and opp_duel_opponent == s:
+					var s_node := s as Node3D
+					if s_node:
+						var mid: Vector3 = (s_node.global_position + opp.global_position) * 0.5
+						mid.y = 0.06
+						_duel_ring.global_position = mid
+						_duel_ring.visible = true
+						return
+			# If validation fails, immediately remove the duel ring
+			_duel_ring.visible = false
+			return
 	_duel_ring.visible = false
 
 
@@ -1027,6 +1034,12 @@ func _on_soldier_died(_s: Node3D) -> void:
 	if _soldiers_alive() == 0:
 		_game_over = true
 		hud.text += "\n\n  [ DEFEAT - " + get_role_outcome_label(false) + " ]"
+	
+	# Ensure duel ring cleanup happens immediately when a soldier dies
+	_update_duel_ring()
+	
+	# Ensure duel ring cleanup happens immediately when a soldier dies
+	_update_duel_ring()
 
 
 func _on_soldier_promoted(s: Node3D) -> void:
