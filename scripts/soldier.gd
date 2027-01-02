@@ -38,6 +38,7 @@ var _moving: bool = false
 var _base_color: Color = Color(0.42, 0.45, 0.50)
 var _bound_mode: String = "hold"
 var _manual_order_timer: float = 0.0
+var _manual_move_active: bool = false  # New flag to track manual move state
 
 func _ready() -> void:
 	kills = 0
@@ -126,13 +127,13 @@ func _physics_process(delta: float) -> void:
 			target = visible_enemy
 
 	# Defilade auto-cover when exposed
-	if not _moving and is_instance_valid(target) and _has_line_of_sight(target):
+	if not _moving and is_instance_valid(target) and _has_line_of_sight(target) and not _manual_move_active and _manual_order_timer <= 0.0:
 		var auto_cover := _find_nearest_personal_cover(target.global_position)
 		if auto_cover != Vector3.INF and global_position.distance_to(auto_cover) > 0.9:
 			set_move_target(auto_cover)
 
 	# Proactive pre-combat cover
-	if not _moving and (not is_instance_valid(target) or global_position.distance_to(target.global_position) > base_range):
+	if not _moving and (not is_instance_valid(target) or global_position.distance_to(target.global_position) > base_range) and not _manual_move_active and _manual_order_timer <= 0.0:
 		var threat := _find_nearest_visible_threat(35.0)
 		if threat:
 			var proactive_cover := _find_nearest_personal_cover(threat.global_position)
@@ -140,7 +141,7 @@ func _physics_process(delta: float) -> void:
 				set_move_target(proactive_cover)
 
 	# Auto-advance when out of range or blocked
-	if not _moving and not is_instance_valid(rally_target) and is_instance_valid(target) and target.get("alive") == true:
+	if not _moving and not is_instance_valid(rally_target) and is_instance_valid(target) and target.get("alive") == true and not _manual_move_active and _manual_order_timer <= 0.0:
 		var dist_to_target := global_position.distance_to(target.global_position)
 		if dist_to_target > base_range or not _has_line_of_sight(target):
 			var cover := _find_nearest_personal_cover(target.global_position)
@@ -236,8 +237,12 @@ func _find_nearest_visible_threat(max_dist: float) -> Node3D:
 
 
 func _move() -> void:
-	if global_position.distance_to(move_target) <= ARRIVE_DIST:
+	# Check arrival using horizontal XZ distance instead of 3D distance
+	var pos_xz := Vector2(global_position.x, global_position.z)
+	var target_xz := Vector2(move_target.x, move_target.z)
+	if pos_xz.distance_to(target_xz) <= ARRIVE_DIST:
 		_moving = false
+		_manual_move_active = false  # Clear manual move flag on arrival
 		velocity = Vector3.ZERO
 		return
 
@@ -251,6 +256,8 @@ func _move() -> void:
 	dir.y = 0.0
 	# Safe normalization to prevent zero vector issues
 	if dir.length_squared() < 0.01:
+		_moving = false
+		_manual_move_active = false  # Clear manual move flag on zero direction
 		velocity = Vector3.ZERO
 		return
 	else:
@@ -402,6 +409,9 @@ func get_label() -> String:
 	return "Veteran" if is_veteran else "Legionnaire"
 
 func set_bound_order(dest: Vector3, mode: String = "cover") -> void:
+	# Guard against manual move orders
+	if _manual_move_active:
+		return
 	if _manual_order_timer > 0.0 or in_gold_duel:
 		return
 	_bound_mode = mode
@@ -411,12 +421,14 @@ func set_bound_order(dest: Vector3, mode: String = "cover") -> void:
 
 func issue_manual_move(dest: Vector3, lock_seconds: float = 2.5) -> void:
 	_manual_order_timer = lock_seconds
+	_manual_move_active = true  # Set manual move flag
 	_bound_mode = "hold"
 	set_move_target(dest)
 
 # === IRON_RAIN_SOLDIER_ROOF_RALLY_V1 ===
 func issue_rally_order(dest: Vector3, new_target: Node3D, lock_seconds: float = 3.0) -> void:
 	_manual_order_timer = lock_seconds
+	_manual_move_active = true  # Set manual move flag
 	_bound_mode = "hold"
 	rally_target = new_target
 	target = new_target
