@@ -1037,9 +1037,6 @@ func _on_soldier_died(_s: Node3D) -> void:
 	
 	# Ensure duel ring cleanup happens immediately when a soldier dies
 	_update_duel_ring()
-	
-	# Ensure duel ring cleanup happens immediately when a soldier dies
-	_update_duel_ring()
 
 
 func _on_soldier_promoted(s: Node3D) -> void:

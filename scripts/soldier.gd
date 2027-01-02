@@ -40,6 +40,10 @@ var _bound_mode: String = "hold"
 var _manual_order_timer: float = 0.0
 var _manual_move_active: bool = false  # New flag to track manual move state
 
+# Preload modules
+var MovementModule = preload("res://scripts/modules/movement_module.gd")
+var CombatModule = preload("res://scripts/modules/combat_module.gd")
+
 func _ready() -> void:
 	kills = 0
 	is_veteran = false
@@ -101,8 +105,8 @@ func _physics_process(delta: float) -> void:
 	_under_fire_timer = maxf(0.0, _under_fire_timer - delta)
 
 	# Glory Code: step back and hold fire inside an active Gold duel zone
-	var duel_midpoint := _get_active_duel_midpoint_within(GOLD_DUEL_EXCLUSION)
-	if duel_midpoint != Vector3.INF:
+	var duel_midpoint := CombatModule.get_active_duel_midpoint_within(self, get_tree().get_nodes_in_group("soldier"), GOLD_DUEL_EXCLUSION)
+	if duel_midpoint != Vector3.ZERO:
 		var away := global_position - duel_midpoint
 		away.y = 0.0
 		# Safe normalization to prevent zero vector issues
@@ -121,13 +125,13 @@ func _physics_process(delta: float) -> void:
 	elif is_instance_valid(target) and (not target.is_inside_tree() or target.get("alive") != true):
 		target = null
 
-	if not is_instance_valid(rally_target) and (not is_instance_valid(target) or not _has_line_of_sight(target)):
+	if not is_instance_valid(rally_target) and (not is_instance_valid(target) or not CombatModule.has_line_of_sight(self, target)):
 		var visible_enemy := _acquire_enemy()
 		if visible_enemy:
 			target = visible_enemy
 
 	# Defilade auto-cover when exposed
-	if not _moving and is_instance_valid(target) and _has_line_of_sight(target) and not _manual_move_active and _manual_order_timer <= 0.0:
+	if not _moving and is_instance_valid(target) and CombatModule.has_line_of_sight(self, target) and not _manual_move_active and _manual_order_timer <= 0.0:
 		var auto_cover := _find_nearest_personal_cover(target.global_position)
 		if auto_cover != Vector3.INF and global_position.distance_to(auto_cover) > 0.9:
 			set_move_target(auto_cover)
@@ -143,7 +147,7 @@ func _physics_process(delta: float) -> void:
 	# Auto-advance when out of range or blocked
 	if not _moving and not is_instance_valid(rally_target) and is_instance_valid(target) and target.get("alive") == true and not _manual_move_active and _manual_order_timer <= 0.0:
 		var dist_to_target := global_position.distance_to(target.global_position)
-		if dist_to_target > base_range or not _has_line_of_sight(target):
+		if dist_to_target > base_range or not CombatModule.has_line_of_sight(self, target):
 			var cover := _find_nearest_personal_cover(target.global_position)
 			if cover != Vector3.INF and cover.distance_to(target.global_position) < dist_to_target and global_position.distance_to(cover) >= 1.5:
 				set_move_target(cover)
